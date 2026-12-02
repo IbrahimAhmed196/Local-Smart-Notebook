@@ -7,9 +7,10 @@ from pydantic import ValidationError
 from app.presentations.schemas.slide_content import TableData, TableSpec
 
 from . import limits
-from .cleaning import _cell
+from .cleaning import _cell, _column_format
 from .models import CheckResult, DataSource, Issue, SlideDataError
 from .reader import _column, _find_source, _formula_hint, _load_frame, _unique
+from .transforms import filter_rows, sort_rows
 
 
 def check_table(spec: TableSpec, sources: Sequence[DataSource]) -> CheckResult:
@@ -43,11 +44,15 @@ def check_table(spec: TableSpec, sources: Sequence[DataSource]) -> CheckResult:
     if spec.max_rows > limits.MAX_TABLE_ROWS:
         warn(
             "rows_truncated",
-            f"{spec.max_rows} rows were requested; only {limits.MAX_TABLE_ROWS} fit on a slide.",
+            f"{spec.max_rows} rows were requested; a table can include up to {limits.MAX_TABLE_ROWS} rows.",
             "Ask for fewer rows.",
         )
     row_count = max(1, min(spec.max_rows, limits.MAX_TABLE_ROWS))
-    data = frame[columns].dropna(how="all").head(row_count)
+    try:
+        filtered = filter_rows(frame, spec.filters).dropna(subset=columns, how="all")
+        data = sort_rows(filtered, spec.sort_by, spec.sort_order)[columns].head(row_count)
+    except SlideDataError as exc:
+        return CheckResult(None, [*issues, exc.issue])
     if data.empty:
         return fail(
             "no_data",
@@ -69,7 +74,10 @@ def check_table(spec: TableSpec, sources: Sequence[DataSource]) -> CheckResult:
             "Choose shorter columns.",
         )
     try:
-        table = TableData(title=spec.title.strip() or label, columns=columns, rows=rows, source=label)
+        table = TableData(
+            title=spec.title.strip() or label, columns=columns, rows=rows, source=label,
+            column_formats=[_column_format(data[column]) for column in columns],
+        )
     except ValidationError as exc:
         return fail(
             "invalid_table_data", f"The table data is not valid: {exc.errors()[0]['msg']}", "Check the column names."

@@ -486,9 +486,9 @@ def test_draft_accepts_common_model_mistakes():
     )
 
 
-def test_table_spec_accepts_a_column_string_and_clamps_rows():
+def test_table_spec_accepts_string_columns_and_keeps_the_requested_row_count():
     spec = TableSpec.model_validate({"document_id": "1", "columns": "Region, Revenue", "max_rows": "500"})
-    assert spec.columns == ["Region", "Revenue"] and spec.document_id == 1 and spec.max_rows == 15
+    assert spec.columns == ["Region", "Revenue"] and spec.document_id == 1 and spec.max_rows == 500
 
 
 def test_empty_chart_and_table_become_none():

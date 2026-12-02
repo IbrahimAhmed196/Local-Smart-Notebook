@@ -1,6 +1,8 @@
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches
 
+from app.presentations.data.cleaning import _named_column_format
+
 from ..constants import BODY_H, BODY_TOP, MARGIN, SLIDE_W
 from ..frames import _content_slide
 from ..helpers import _fmt_cell, _is_number, _mx, _para, _rgb, _textbox
@@ -12,6 +14,7 @@ def _render_table(prs, p, th, rtl, number):
     s = p.slide
     slide = _content_slide(prs, p, th, rtl, number)
     t = s.table
+    formats = t.column_formats if t.column_formats is not None else [_named_column_format(name) for name in t.columns]
     w = SLIDE_W - 2 * MARGIN
     top = BODY_TOP
     if t.title:  # a small caption above the table
@@ -46,12 +49,12 @@ def _render_table(prs, p, th, rtl, number):
             cell.vertical_anchor = MSO_ANCHOR.MIDDLE
             cell.margin_top = cell.margin_bottom = Inches(0.03)
             value = t.columns[c] if header else t.rows[r - 1][c]
-            numeric = not header and _is_number(value)
+            numeric = not header and _is_number(value) and formats[c] not in ("id", "text", "date")
             align = PP_ALIGN.LEFT if (numeric and rtl) else PP_ALIGN.RIGHT if numeric else None
             _para(
                 cell.text_frame,
                 True,
-                value if header else _fmt_cell(value),
+                value if header else _fmt_cell(value, formats[c]),
                 size,
                 "FFFFFF" if header else th.text,
                 th.font_body,

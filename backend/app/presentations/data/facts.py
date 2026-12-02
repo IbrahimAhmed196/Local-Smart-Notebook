@@ -10,6 +10,7 @@ from typing import List
 from app.presentations.schemas.slide_content import ChartData, TableData
 
 from . import limits
+from .cleaning import _named_column_format
 
 
 @dataclass(frozen=True)
@@ -38,7 +39,7 @@ def compute_chart_facts(chart: ChartData, aggregation: str = "sum") -> List[Data
     if count == 0:
         return []
     line = chart.chart_type == "line"
-    unit, item = ("points", "point") if line else ("categories", "category")
+    unit, item = {"line": ("points", "point"), "pie": ("slices", "slice")}.get(chart.chart_type, ("categories", "category"))
     additive = aggregation != "mean"
     texts = [f"The chart shows {count} {unit}: from {chart.categories[0]} to {chart.categories[-1]}."]
     for series in chart.series[: limits.MAX_FACT_SERIES]:
@@ -70,6 +71,7 @@ def compute_table_facts(table: TableData) -> List[DataFact]:
     if count == 0:
         return []
     texts = [f"The table shows {count} rows and {len(table.columns)} columns: {', '.join(table.columns)}."]
+    formats = table.column_formats or [_named_column_format(column) for column in table.columns]
 
     def is_number(cell) -> bool:
         return isinstance(cell, (int, float)) and not isinstance(cell, bool)
@@ -77,7 +79,8 @@ def compute_table_facts(table: TableData) -> List[DataFact]:
     numeric = [
         index
         for index in range(len(table.columns))
-        if any(is_number(row[index]) for row in table.rows)
+        if formats[index] not in ("text", "id", "year", "date")
+        and any(is_number(row[index]) for row in table.rows)
         and all(is_number(row[index]) for row in table.rows if row[index] is not None)
     ]
     label_column = 0 if 0 not in numeric else None  # a text first column names the rows
@@ -91,8 +94,10 @@ def compute_table_facts(table: TableData) -> List[DataFact]:
 
         high = max(found, key=lambda pair: pair[1])
         low = min(found, key=lambda pair: pair[1])
-        texts.append(f"Total {name} of the {len(found)} rows shown: {_fmt(total)}.")
-        texts.append(f"Highest {name} in the rows shown: {row_name(high[0])} with {_fmt(high[1])}.")
+        format_value = _pct if formats[index] == "percent" else _fmt
+        if formats[index] != "percent":
+            texts.append(f"Total {name} of the {len(found)} rows shown: {_fmt(total)}.")
+        texts.append(f"Highest {name} in the rows shown: {row_name(high[0])} with {format_value(high[1])}.")
         if len(found) > 1:
-            texts.append(f"Lowest {name} in the rows shown: {row_name(low[0])} with {_fmt(low[1])}.")
+            texts.append(f"Lowest {name} in the rows shown: {row_name(low[0])} with {format_value(low[1])}.")
     return _numbered(texts)

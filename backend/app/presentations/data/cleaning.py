@@ -8,7 +8,12 @@ from typing import Any, Optional
 
 import pandas as pd
 
+from app.presentations.schemas.slide_content import TableColumnFormat
+
 from . import limits
+
+
+_CURRENCY_SYMBOLS = "$€£¥₹"
 
 
 def _parse_number(value: Any) -> Optional[float]:
@@ -20,10 +25,14 @@ def _parse_number(value: Any) -> Optional[float]:
     if isinstance(value, bool):
         return None
     if isinstance(value, numbers.Real):
-        return float(value) if math.isfinite(value) else None
+        try:
+            number = float(value)
+        except OverflowError:
+            return None
+        return number if math.isfinite(number) else None
     if not isinstance(value, str):
         return None
-    text = value.strip().translate(str.maketrans("", "", "$€£¥₹ \u00a0"))
+    text = value.strip().translate(str.maketrans("", "", _CURRENCY_SYMBOLS + " \u00a0"))
     negative = text.startswith("(") and text.endswith(")")
     text = text.strip("()")
     percent = text.endswith("%")
@@ -41,6 +50,8 @@ def _parse_number(value: Any) -> Optional[float]:
         number = float(text)
     except ValueError:
         return None
+    if not math.isfinite(number):
+        return None
     number = -number if negative else number
     return number / 100 if percent else number
 
@@ -48,6 +59,15 @@ def _parse_number(value: Any) -> Optional[float]:
 def _as_numbers(series: pd.Series) -> pd.Series:
     """The column as floats; text such as '$1,200' is converted, anything else becomes NaN."""
     return series.map(_parse_number).astype(float)
+
+
+def _as_dates(series: pd.Series) -> pd.Series:
+    texts = series.astype("string")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return pd.to_datetime(
+            texts.where(texts.str.contains(r"\d", na=False)), errors="coerce", format="mixed", utc=True,
+        )
 
 
 def _is_mostly(values: pd.Series, test) -> bool:
@@ -64,14 +84,43 @@ def _kind(series: pd.Series) -> str:
     values = series.dropna().head(limits.CATALOG_SAMPLE_ROWS)
     if _is_mostly(values, lambda v: _parse_number(v) is not None):
         return "number"
-    # text dates: only strings with a digit are tried, so 'North' or 'May' are never dates
-    texts = values.astype(str)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        parsed = pd.to_datetime(texts, errors="coerce", format="mixed")
-    if len(texts) and (parsed.notna() & texts.str.contains(r"\d")).mean() >= limits.TEXT_COLUMN_MIN_SHARE:
+    if len(values) and _as_dates(values).notna().mean() >= limits.TEXT_COLUMN_MIN_SHARE:
         return "date"
     return "text"
+
+
+def _named_column_format(name: str) -> TableColumnFormat | None:
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name)
+    tokens = set(re.split(r"[\W_]+", spaced.casefold()))
+    if tokens & {"id", "identifier", "code", "phone", "telephone", "mobile", "zip", "postcode", "sku"}:
+        return "id"
+    if name.strip().casefold() in {"year", "fy"} or ("year" in tokens and tokens & {"calendar", "fiscal", "tax"}):
+        return "year"
+    if "%" in name or tokens & {"pct", "percent", "percentage"}:
+        return "percent"
+    if tokens & {"currency", "usd", "eur", "gbp", "egp", "jpy", "inr", "cad", "aud"} or any(
+        symbol in name for symbol in _CURRENCY_SYMBOLS
+    ):
+        return "currency"
+    return None
+
+
+def _column_format(series: pd.Series) -> TableColumnFormat:
+    named = _named_column_format(str(series.name))
+    if named in ("id", "year"):
+        return named
+    kind = _kind(series)
+    if kind != "number":
+        return "date" if kind == "date" else "text"
+    if named:
+        return named
+    sample = series.dropna().head(limits.CATALOG_SAMPLE_ROWS)
+    strings = sample.astype(str).str.strip()
+    if _is_mostly(strings, lambda value: value.endswith("%")):
+        return "percent"
+    if _is_mostly(strings, lambda value: any(symbol in value for symbol in _CURRENCY_SYMBOLS)):
+        return "currency"
+    return "decimal" if any(not value.is_integer() for value in _as_numbers(sample).dropna()) else "integer"
 
 
 def _label(value: Any) -> str:

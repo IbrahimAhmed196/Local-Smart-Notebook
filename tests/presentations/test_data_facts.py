@@ -171,8 +171,18 @@ def test_a_table_without_number_columns_has_only_the_count_fact():
 
 
 def test_rows_of_a_table_whose_first_column_is_a_number_are_called_row_n():
-    data = TableData(title="T", columns=["Year", "Sales"], rows=[[2023, 10], [2024, 30]], source="s.csv")
+    data = TableData(title="T", columns=["Weight", "Sales"], rows=[[5, 10], [6, 30]], source="s.csv")
     assert "Highest Sales in the rows shown: row 2 with 30." in texts(compute_table_facts(data))
+
+
+def test_table_facts_keep_years_and_ids_as_labels_and_do_not_total_percentages():
+    data = TableData(
+        title="T", columns=["Year", "ID", "Growth"], rows=[[2023, 12345, 0.075], [2024, 43210, 0.125]],
+        source="s.csv", column_formats=["year", "id", "percent"],
+    )
+    facts = texts(compute_table_facts(data))
+    assert "Highest Growth in the rows shown: 2024 with 12.5%." in facts
+    assert not any(fact.startswith("Total") for fact in facts)
 
 
 def test_a_table_with_no_rows_has_no_facts():

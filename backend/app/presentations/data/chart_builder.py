@@ -6,25 +6,39 @@ error) for callers that do not need the warnings."""
 
 from typing import List, Sequence
 
-import numpy as np
 import pandas as pd
 from pydantic import ValidationError
 
 from app.presentations.schemas.slide_content import ChartData, ChartSpec, SeriesData
 
 from . import limits
-from .cleaning import _as_numbers, _kind, _label
+from .cleaning import _as_dates, _as_numbers, _kind, _label
 from .models import CheckResult, DataSource, Issue, SlideDataError
 from .reader import _column, _find_source, _formula_hint, _load_frame, _unique
+from .transforms import filter_rows
 
 
-def _x_order(index: pd.Index, kind: str) -> np.ndarray:
-    """Positions that sort a line chart's x values by date or by number (empty values go last)."""
+def _order_line(values: pd.DataFrame, kind: str) -> pd.DataFrame:
+    labels = pd.Series(values.index)
+    keys = labels
     if kind == "date":
-        keys = pd.to_datetime(pd.Series(index), errors="coerce", format="mixed").to_numpy()
-    else:
-        keys = _as_numbers(pd.Series(index)).to_numpy()
-    return np.argsort(keys, kind="stable")
+        keys = _as_dates(labels)
+    elif not pd.api.types.is_numeric_dtype(labels):
+        keys = _as_numbers(labels)
+    return values.iloc[keys.dropna().sort_values(kind="stable").index]
+
+
+def _group_pie_slices(values: pd.DataFrame, column: str, limit: int) -> tuple[pd.DataFrame, str]:
+    ranked = values.sort_values(column, ascending=False, kind="stable")
+    kept, grouped = ranked.iloc[:limit - 1], ranked.iloc[limit - 1:]
+    existing = {_label(value).strip().casefold() for value in kept.index}
+    label = "Other"
+    suffix = 1
+    while label.casefold() in existing:
+        label = "Other (grouped)" if suffix == 1 else f"Other (grouped {suffix})"
+        suffix += 1
+    other = pd.DataFrame({column: [grouped[column].sum()]}, index=[label])
+    return pd.concat([kept, other]), label
 
 
 def check_chart(spec: ChartSpec, sources: Sequence[DataSource]) -> CheckResult:
@@ -44,6 +58,7 @@ def check_chart(spec: ChartSpec, sources: Sequence[DataSource]) -> CheckResult:
         frame, label = loaded.frame, loaded.label
         x_column = _column(frame, spec.x_column)
         y_columns = [c for c in _unique([_column(frame, c) for c in spec.y_columns]) if c != x_column]
+        frame = filter_rows(frame, spec.filters)
     except SlideDataError as exc:
         return CheckResult(None, [exc.issue])
     if not y_columns:
@@ -114,9 +129,17 @@ def check_chart(spec: ChartSpec, sources: Sequence[DataSource]) -> CheckResult:
             "Check that the chosen columns contain values.",
         )
 
+    title = spec.title.strip() or label
     if spec.chart_type == "line":
         if x_kind in ("date", "number"):
-            values = values.iloc[_x_order(values.index, x_kind)]  # a line needs its x values in order
+            ordered = _order_line(values, x_kind)
+            if len(ordered) < len(values):
+                warn(
+                    "line_invalid_x",
+                    f"Dropped {len(values) - len(ordered)} points with unparseable x values in '{x_column}'.",
+                    "Use consistent date or number values for x.",
+                )
+            values = ordered
         else:
             warn(
                 "line_x_not_ordered",
@@ -124,33 +147,45 @@ def check_chart(spec: ChartSpec, sources: Sequence[DataSource]) -> CheckResult:
                 "Use a date or number column for x, or choose a bar chart.",
             )
         if len(values) > limits.MAX_LINE_POINTS:
+            total, limit = len(values), limits.MAX_LINE_POINTS
+            ordered_x = x_kind in ("date", "number")
+            values = values.tail(limit) if ordered_x else values.head(limit)
+            which = "last in x-axis order" if ordered_x else "first in source order"
             warn(
                 "points_truncated",
-                f"The line has {len(values)} points; only the first {limits.MAX_LINE_POINTS} are shown.",
+                f"Showing {limit} of {total} line points ({which}), from {_label(values.index[0])} "
+                f"to {_label(values.index[-1])}.",
                 "Filter the data to the period you want.",
             )
-            values = values.head(limits.MAX_LINE_POINTS)
-    else:
-        limit = limits.MAX_PIE_SLICES if spec.chart_type == "pie" else limits.MAX_BAR_CATEGORIES
-        if spec.chart_type == "pie" and (values[y_columns[0]] < 0).any():  # before cutting: the cut would hide it
+    elif spec.chart_type == "pie":
+        pie_values = values[y_columns[0]]
+        if (pie_values < 0).any():
             return fail(
                 "pie_negative",
                 "A pie chart cannot show negative values.",
                 "Use a bar chart for values that can be negative.",
             )
-        if len(values) > limit:  # keep the biggest categories
-            warn(
-                "categories_truncated",
-                f"There are {len(values)} categories; only the {limit} biggest are shown.",
-                "Filter the data or group it into fewer categories.",
-            )
-            values = values.sort_values(y_columns[0], ascending=False).head(limit)
-
-    if spec.chart_type == "pie":
-        if values[y_columns[0]].sum() <= 0:
+        if pie_values.sum() <= 0:
             return fail(
                 "pie_total_zero", "A pie chart needs a total above zero.", "Use a bar chart, or choose another column."
             )
+        if len(values) > limits.MAX_PIE_SLICES:
+            grouped_count = len(values) - limits.MAX_PIE_SLICES + 1
+            values, other_label = _group_pie_slices(values, y_columns[0], limits.MAX_PIE_SLICES)
+            warn(
+                "pie_slices_grouped",
+                f"Grouped {grouped_count} pie categories into '{other_label}' to preserve the total.",
+                "Filter the data or group it into fewer categories.",
+            )
+    elif len(values) > limits.MAX_BAR_CATEGORIES:
+        total, limit = len(values), limits.MAX_BAR_CATEGORIES
+        title = f"{title} (Top {limit} of {total})"
+        values = values.sort_values(y_columns[0], ascending=False, kind="stable").head(limit)
+        warn(
+            "categories_truncated",
+            f"Showing the top {limit} of {total} bar categories ranked by '{y_columns[0]}'.",
+            "Filter the data to show a different set of categories.",
+        )
     if spec.chart_type in ("pie", "line") and len(values) < 2:
         part = "slices" if spec.chart_type == "pie" else "points"
         return fail(
@@ -175,9 +210,15 @@ def check_chart(spec: ChartSpec, sources: Sequence[DataSource]) -> CheckResult:
     try:
         chart = ChartData(
             chart_type=spec.chart_type,
-            title=spec.title.strip() or label,
+            title=title,
             categories=[_label(v) for v in values.index],
-            series=[SeriesData(name=c, values=[round(float(v), 4) for v in values[c]]) for c in y_columns],
+            series=[
+                SeriesData(
+                    name=c,
+                    values=values[c].tolist() if spec.chart_type == "pie" else [round(float(v), 4) for v in values[c]],
+                )
+                for c in y_columns
+            ],
             source=label,
         )
     except ValidationError as exc:  # the DAT-01 checks (for example an empty category name)

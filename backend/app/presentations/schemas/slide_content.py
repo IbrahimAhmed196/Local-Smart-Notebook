@@ -99,6 +99,32 @@ class Bullet(BaseModel):
 
 
 ChartType = Literal["bar", "line", "pie"]
+SortOrder = Literal["asc", "desc"]
+FilterOperator = Literal["eq", "ne", "lt", "lte", "gt", "gte"]
+TableColumnFormat = Literal["text", "integer", "year", "id", "decimal", "currency", "percent", "date"]
+
+_FILTER_SYMBOLS = {"=": "eq", "==": "eq", "!=": "ne", "<": "lt", "<=": "lte", ">": "gt", ">=": "gte"}
+
+
+class RowFilter(BaseModel):
+    column: str = Field(min_length=1, description="Column name from DATA FILES")
+    operator: FilterOperator
+    value: str | int | float
+
+    @field_validator("operator", mode="before")
+    @classmethod
+    def _normalise_operator(cls, value):
+        if isinstance(value, str):
+            value = value.strip().lower()
+            return _FILTER_SYMBOLS.get(value, value)
+        return value
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def _finite_filter_value(cls, value):
+        if isinstance(value, bool) or (isinstance(value, float) and not math.isfinite(value)):
+            raise ValueError("Use text or a finite number for the filter value")
+        return value
 
 
 class ChartSpec(BaseModel):
@@ -113,6 +139,7 @@ class ChartSpec(BaseModel):
     aggregation: Literal["sum", "mean", "count", "none"] = Field(
         "sum", description="How to combine rows that share the same x value; 'none' = use rows as they are"
     )
+    filters: list[RowFilter] | None = Field(None, description="All filters must match before aggregation")
 
     @field_validator("chart_type", mode="before")
     @classmethod
@@ -147,7 +174,10 @@ class TableSpec(BaseModel):
     document_id: int = Field(..., description="document_id of a spreadsheet from DATA FILES")
     sheet: Optional[str] = Field(None, description="Sheet name (leave empty for a CSV file)")
     columns: List[str] = Field(..., description="Columns to show, in order")
-    max_rows: int = Field(8, description="How many rows to show")
+    max_rows: int = Field(8, description="How many rows to show after filtering and sorting")
+    sort_by: str | None = Field(None, description="Source column to sort by, even if it is not displayed")
+    sort_order: SortOrder | None = Field(None, description="Defaults to ascending when sort_by is supplied")
+    filters: list[RowFilter] | None = Field(None, description="All filters must match before sorting")
 
     @field_validator("columns", mode="before")
     @classmethod
@@ -163,11 +193,6 @@ class TableSpec(BaseModel):
     @classmethod
     def _sheet(cls, value):
         return _no_sheet(value)
-
-    @field_validator("max_rows", mode="after")
-    @classmethod
-    def _clamp_rows(cls, value):
-        return max(1, min(value, 15))
 
 
 class SlideContentDraft(BaseModel):
@@ -249,11 +274,14 @@ class TableData(BaseModel):
     columns: List[str]
     rows: List[List[Union[str, int, float, None]]]
     source: str
+    column_formats: list[TableColumnFormat] | None = None
 
     @model_validator(mode="after")
     def _consistent(self):
         if not self.columns or any(not c.strip() for c in self.columns):
             raise ValueError("a table needs at least one column and no empty column names")
+        if self.column_formats is not None and len(self.column_formats) != len(self.columns):
+            raise ValueError("column_formats must contain one format for each table column")
         for number, row in enumerate(self.rows, start=1):
             if len(row) != len(self.columns):
                 raise ValueError(f"row {number} has {len(row)} cells but the table has {len(self.columns)} columns")

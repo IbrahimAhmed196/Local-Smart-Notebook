@@ -240,7 +240,12 @@
             70000
           ]
         ],
-        "source": "sample_sales.csv"
+        "source": "sample_sales.csv",
+        "column_formats": [
+          "text",
+          "text",
+          "integer"
+        ]
       },
       "citations": [
         {

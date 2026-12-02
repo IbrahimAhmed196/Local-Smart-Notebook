@@ -57,6 +57,7 @@ def test_invalid_chart_data_is_rejected_with_a_readable_message(changes, message
         ({"rows": [["North", 1, "extra"]]}, "row 1 has 3 cells but the table has 2 columns"),
         ({"rows": [["North", float("nan")]]}, "row 1 contains NaN or infinity"),
         ({"columns": []}, "at least one column"),
+        ({"column_formats": ["text"]}, "one format for each table column"),
         (
             {
                 "columns": ["Region", ""],

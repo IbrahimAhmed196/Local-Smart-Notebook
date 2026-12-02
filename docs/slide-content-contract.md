@@ -38,7 +38,11 @@ the slide's `warnings`. `build_chart_data` / `build_table_data` still exist and 
 | `pie_negative`, `pie_total_zero` | error | a pie needs values that are not negative and a total above 0 |
 | `too_few_points` | error | a line needs at least 2 points, a pie at least 2 slices |
 | `invalid_chart_data`, `invalid_table_data` | error | the built data fails the schema checks (for example two series with the same name) |
-| `categories_truncated`, `points_truncated` | warning | more categories (bar 12, pie 8) or line points (24) than the limit: the biggest / first are kept |
+| `categories_truncated` | warning | bar charts keep the highest categories by the first series and show `Top N of M` in the chart title |
+| `pie_slices_grouped` | warning | smaller pie slices are combined into `Other` to preserve the total |
+| `points_truncated` | warning | a long line chart keeps the latest ordered points, or the first points in source order when x is text |
+| `line_invalid_x` | warning | some values in an otherwise ordered line axis could not be parsed and were dropped |
+| `invalid_filter_value`, `no_filter_matches` | error | a source filter has an incompatible value or matches no rows |
 | `too_many_series`, `pie_extra_series` | warning | more value columns than `presentation_chart_max_series` (4), or more than one on a pie: the first are kept |
 | `scale_mismatch` | warning | one series is `presentation_chart_scale_ratio_warning` (100) times bigger than another: the small one looks flat |
 | `x_looks_like_id` | warning | a bar / pie x column with almost as many different values as rows (and over the limit) |
@@ -48,6 +52,10 @@ the slide's `warnings`. `build_chart_data` / `build_table_data` still exist and 
 | `columns_truncated`, `rows_truncated` | warning | a table over `presentation_table_max_columns` (6) / `presentation_table_max_rows` (15) |
 | `empty_column`, `long_cells` | warning | a table column empty in the rows shown; cells over `presentation_table_max_cell_chars` (60) characters |
 | `formulas_not_calculated` | error | an Excel column of formulas that were never calculated (open the file in Excel, save it, upload it again) |
+
+Table and chart specs accept `filters` of the form `{"column": "Year", "operator": "eq", "value": 2024}`. All filters must match, and dates can use ISO strings with operators such as `gte` and `lt`. Filtering happens before chart aggregation. Tables then apply `sort_by` and `sort_order` (`asc` or `desc`) before `max_rows`. Sort and filter columns can be omitted from the displayed columns.
+
+Generated tables carry one `column_formats` entry per column. Years, IDs, codes and phone numbers display without digit grouping. Currency columns retain their unit in the header, numeric percentage cells use fractions such as `0.125` for `12.5%`, and text cells retain their source spelling.
 
 ## The data catalog the model reads (`describe_sources`)
 *Week 6 presentation edits (DAT-05).* The slide writer **and the outline step** get the same `DATA FILES` text. Each sheet shows its row count,

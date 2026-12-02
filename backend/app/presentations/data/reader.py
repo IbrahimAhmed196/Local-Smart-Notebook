@@ -14,7 +14,7 @@ from openpyxl import load_workbook
 from app.core.exceptions import AppError
 
 from . import limits
-from .cleaning import _label
+from .cleaning import _label, _named_column_format
 from .models import DataSource, LoadedSheet, SlideDataError
 
 log = logging.getLogger(__name__)
@@ -35,7 +35,10 @@ def _clean(frame: pd.DataFrame) -> pd.DataFrame:
 
 def _read_csv(path: Path) -> pd.DataFrame:
     # sep=None sniffs "," ";" or tab (CSV files saved by Excel in some locales use ";")
-    return _clean(pd.read_csv(path, sep=None, engine="python", encoding="utf-8-sig", encoding_errors="replace"))
+    options = dict(sep=None, engine="python", encoding="utf-8-sig", encoding_errors="replace")
+    columns = pd.read_csv(path, nrows=0, **options).columns
+    identifiers = {column: str for column in columns if _named_column_format(column) == "id"}
+    return _clean(pd.read_csv(path, dtype=identifiers, **options))
 
 
 def _header_row(raw: pd.DataFrame) -> int:

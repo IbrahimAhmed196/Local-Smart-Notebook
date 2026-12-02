@@ -93,17 +93,21 @@ def _bullet_size(texts: list[str], base: int = 24) -> int:
     return max(size, 14)
 
 
-def _fmt_cell(value) -> str:
+def _fmt_cell(value, column_format=None) -> str:
     """Table cells arrive as str / int / float / None from presentations/data (table_builder.py)."""
     if value is None:
         return ""
-    if isinstance(value, bool):
+    if not _is_number(value):
         return str(value)
+    if column_format in ("text", "year", "id", "date"):
+        return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+    if column_format == "percent":
+        return f"{value:,.2%}"[:-1].rstrip("0").rstrip(".") + "%"
+    if column_format in ("decimal", "currency"):
+        return f"{value:,.2f}"
     if isinstance(value, int):
         return f"{value:,}"
-    if isinstance(value, float):
-        return f"{int(value):,}" if value.is_integer() else f"{value:,.2f}"
-    return str(value)
+    return f"{int(value):,}" if value.is_integer() else f"{value:,.2f}"
 
 
 def _is_number(value) -> bool:

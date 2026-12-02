@@ -32,6 +32,8 @@ LAYOUT_RULES: Dict[str, str] = {
         'Example: if DATA FILES lists "Revenue", use "y_columns": ["Revenue"], '
         'even when the PDF calls it "Revenue (EGP)". '
         'Put units in "title", for example "Revenue by region (EGP)". '
+        'For requested subsets, fill "filters" with column, operator and value for each condition. '
+        'Use "eq", "ne", "lt", "lte", "gt" or "gte". Use ISO dates such as 2024-01-01. '
         "Never generate chart values; Python computes them from the spreadsheet. "
         'Write {min} to {max} supporting bullets in "bullets". Leave "right_bullets" empty.'
     ),
@@ -45,6 +47,11 @@ LAYOUT_RULES: Dict[str, str] = {
         "Document headings are descriptive text, not spreadsheet identifiers. "
         'Do not append units to column identifiers. Put supported units in the title inside "table". '
         'Choose "max_rows" according to the requested records and the supplied table limits. '
+        'For top 5 by Revenue, use sort_by="Revenue", sort_order="desc" and max_rows=5. '
+        'For requested subsets, use "filters" with column, operator and value for each condition. '
+        'For only 2024, use column="Year", operator="eq", value=2024 if Year is listed. '
+        'Use "eq", "ne", "lt", "lte", "gt" or "gte" and use ISO dates such as 2024-01-01. '
+        'Sort and filter columns must come from the same sheet, even if omitted from "columns". '
         "Never generate cell values; Python reads them from the spreadsheet. "
         'Write {min} to {max} supporting bullets in "bullets". Leave "right_bullets" empty.'
     ),

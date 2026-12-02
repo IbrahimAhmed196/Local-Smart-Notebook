@@ -137,6 +137,7 @@ def test_a_bar_chart_with_too_many_categories_is_cut_with_a_warning(tmp_path):
     result = check_chart(chart(), src)
     cut = issue(result, "categories_truncated")
     assert cut.severity == "warning" and str(limits.MAX_BAR_CATEGORIES) in cut.message
+    assert result.data.title == f"T (Top {limits.MAX_BAR_CATEGORIES} of 30)"
     assert (
         len(result.data.categories) == limits.MAX_BAR_CATEGORIES and result.data.categories[0] == "c29"
     )  # the biggest stay
@@ -203,11 +204,25 @@ def test_a_line_chart_on_text_categories_is_flagged_and_keeps_the_file_order(tmp
     assert result.data.categories == ["south", "north", "east"]
 
 
-def test_a_long_line_is_cut_with_a_warning(tmp_path):
-    frame = pd.DataFrame({"day": range(40), "v": range(40)})
+def test_a_long_line_keeps_the_latest_dates_after_sorting_with_a_warning(tmp_path):
+    dates = pd.date_range("2024-01-01", periods=40).strftime("%Y-%m-%d").tolist()
+    frame = pd.DataFrame({"day": dates[::-1], "v": list(reversed(range(40)))})
     result = check_chart(chart(chart_type="line", aggregation="none", x_column="day"), csv_source(tmp_path, frame))
+    warning = issue(result, "points_truncated")
+    assert warning.severity == "warning" and "last in x-axis order" in warning.message
+    assert result.data.categories == dates[-limits.MAX_LINE_POINTS:]
+    assert result.data.series[0].values == list(range(40))[-limits.MAX_LINE_POINTS:]
+
+
+def test_an_unparseable_date_is_dropped_before_selecting_the_latest_points(tmp_path, monkeypatch):
+    monkeypatch.setattr(limits, "MAX_LINE_POINTS", 2)
+    dates = ["2024-03-01", "2024-02-01", "2024-04-01", "2024-01-01", "pending"]
+    frame = pd.DataFrame({"day": dates, "v": [3, 2, 4, 1, 100]})
+    result = check_chart(chart(chart_type="line", x_column="day"), csv_source(tmp_path, frame))
+    assert result.data.categories == ["2024-03-01", "2024-04-01"]
+    assert result.data.series[0].values == [3, 4]
+    assert issue(result, "line_invalid_x").severity == "warning"
     assert issue(result, "points_truncated").severity == "warning"
-    assert len(result.data.categories) == limits.MAX_LINE_POINTS
 
 
 def test_a_line_needs_at_least_two_points(tmp_path):
@@ -228,11 +243,26 @@ def test_a_pie_with_extra_series_uses_the_first_one_and_says_so(tmp_path):
     assert [s.name for s in result.data.series] == ["v"]
 
 
-def test_a_pie_with_too_many_slices_keeps_the_biggest_with_a_warning(tmp_path):
-    src = csv_source(tmp_path, pd.DataFrame({"k": [f"c{i}" for i in range(15)], "v": range(1, 16)}))
-    result = check_chart(chart(chart_type="pie"), src)
-    assert issue(result, "categories_truncated").severity == "warning"
+@pytest.mark.parametrize("chart_type", ["pie", "doughnut"])
+def test_a_large_pie_groups_smaller_slices_and_preserves_the_total(tmp_path, chart_type):
+    amounts = [value / 1_000_000 for value in range(1, 21)]
+    src = csv_source(tmp_path, pd.DataFrame({"k": [f"c{i}" for i in range(20)], "v": amounts}))
+    result = check_chart(chart(chart_type=chart_type), src)
+    warning = issue(result, "pie_slices_grouped")
+    assert warning.severity == "warning" and "preserve the total" in warning.message
     assert len(result.data.categories) == limits.MAX_PIE_SLICES
+    assert result.data.categories[0] == "c19" and result.data.categories[-1] == "Other"
+    assert result.data.series[0].values[-1] == pytest.approx(sum(amounts[:21 - limits.MAX_PIE_SLICES]))
+    assert sum(result.data.series[0].values) == pytest.approx(sum(amounts))
+    assert sum(value / sum(amounts) for value in result.data.series[0].values) == pytest.approx(1)
+
+
+def test_a_grouped_pie_slice_does_not_reuse_an_existing_category_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(limits, "MAX_PIE_SLICES", 3)
+    src = csv_source(tmp_path, pd.DataFrame({"k": ["Other", "North", "South", "East"], "v": [100, 50, 10, 5]}))
+    result = check_chart(chart(chart_type="pie"), src)
+    assert result.data.categories == ["Other", "North", "Other (grouped)"]
+    assert result.data.series[0].values == [100, 50, 15]
 
 
 def test_a_pie_cannot_have_negative_values(tmp_path):
@@ -290,6 +320,62 @@ def test_chart_data_that_fails_the_schema_checks_is_an_issue_not_a_crash(tmp_pat
 
 
 # ---------------------------------------------------------------- tables
+
+
+def test_generated_table_filters_then_sorts_numerically_before_taking_top_five(tmp_path):
+    frame = pd.DataFrame({
+        "Customer": ["First", "Small", "Winner", "Runner-up", "Tie", "Sixth", "Fifth", "Previous year"],
+        "Revenue": ["$950", "$85", "$2,150", "$1,040", "$950", "$300", "$490", "$9,999"],
+        "Year": [2024] * 7 + [2023],
+    })
+    draft = answer("Rows", table=table(
+        columns=["Customer"], sort_by="revenue", sort_order="desc", max_rows=5,
+        filters=[{"column": "Year", "operator": "eq", "value": 2024}],
+    ))
+    client = FakeClient.sequence(draft, answer("Top customers in 2024"))
+    slide = generate_slide_content(
+        item("table"), presentation_title="Sales", audience="Team", data_files=csv_source(tmp_path, frame), client=client,
+    )
+    assert slide.table.rows == [["Winner"], ["Runner-up"], ["First"], ["Tie"], ["Fifth"]]
+    assert 'sort_by="Revenue", sort_order="desc" and max_rows=5' in client.calls[0]["prompt"]
+
+
+def test_date_filters_are_combined_and_rows_are_sorted_chronologically(tmp_path):
+    frame = pd.DataFrame({"k": ["b", "a", "old", "new"], "Date": ["2024/3/1", "2024/2/1", "2023/1/1", "2025/1/1"]})
+    conditions = [
+        {"column": "Date", "operator": ">=", "value": "2024-01-01"},
+        {"column": "Date", "operator": "<", "value": "2025-01-01"},
+    ]
+    result = check_table(table(columns=["k"], sort_by="Date", filters=conditions), csv_source(tmp_path, frame))
+    assert result.data.rows == [["a"], ["b"]]
+
+
+def test_chart_filters_source_rows_before_aggregation(tmp_path):
+    frame = pd.DataFrame({"k": ["a", "a", "b", "a"], "v": [10, 20, 4, 500], "Year": [2024, 2024, 2024, 2023]})
+    spec = chart(filters=[{"column": "year", "operator": "eq", "value": 2024}])
+    result = check_chart(spec, csv_source(tmp_path, frame))
+    assert result.data.categories == ["a", "b"] and result.data.series[0].values == [30, 4]
+
+
+def test_csv_filter_keeps_zero_padded_identifiers_distinct(tmp_path):
+    source = csv_source(tmp_path, pd.DataFrame({"Customer ID": ["00123", "123"], "v": [10, 20]}))
+    spec = table(columns=["Customer ID", "v"], filters=[{"column": "Customer ID", "operator": "eq", "value": "00123"}])
+    assert check_table(spec, source).data.rows == [["00123", 10]]
+
+
+@pytest.mark.parametrize("builder, spec_factory", [(check_table, table), (check_chart, chart)])
+@pytest.mark.parametrize("column, value, code", [
+    ("missing", 1, "unknown_column"), ("v", "unknown", "invalid_filter_value"), ("v", 999, "no_filter_matches"),
+])
+def test_filter_errors_are_reported(builder, spec_factory, column, value, code, tmp_path):
+    spec = spec_factory(filters=[{"column": column, "operator": "eq", "value": value}])
+    result = builder(spec, small(tmp_path))
+    assert not result.ok and issue(result, code).severity == "error"
+
+
+def test_a_sort_column_outside_the_sheet_is_reported(tmp_path):
+    result = check_table(table(sort_by="missing"), small(tmp_path))
+    assert not result.ok and "'missing'" in issue(result, "unknown_column").message
 
 
 def test_a_table_needs_at_least_one_column(tmp_path):
@@ -382,7 +468,7 @@ def test_chart_warnings_become_slide_warnings_and_the_chart_is_kept(tmp_path):
     slide = write(FakeClient.sequence(first, answer("Biggest order")), src)
     assert slide.layout_type == "chart" and slide.chart is not None
     assert any("looks like an id" in w and "Choose a column with fewer" in w for w in slide.warnings)  # message + hint
-    assert any("only the 12 biggest" in w for w in slide.warnings)
+    assert any(f"Showing the top {limits.MAX_BAR_CATEGORIES} of 30 bar categories" in w for w in slide.warnings)
 
 
 def test_a_chart_error_drops_the_chart_and_the_warning_carries_the_hint(tmp_path):
