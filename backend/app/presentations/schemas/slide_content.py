@@ -98,10 +98,13 @@ class Bullet(BaseModel):
         return _as_list(value)
 
 
+ChartType = Literal["bar", "line", "pie"]
+
+
 class ChartSpec(BaseModel):
     """The LLM only NAMES the data. The numbers are computed by code from the real file."""
 
-    chart_type: Literal["bar", "line", "pie"] = "bar"
+    chart_type: ChartType = "bar"
     title: str = ""
     document_id: int = Field(..., description="document_id of a spreadsheet from DATA FILES")
     sheet: Optional[str] = Field(None, description="Sheet name (leave empty for a CSV file)")
@@ -216,7 +219,7 @@ class SeriesData(BaseModel):
 class ChartData(BaseModel):
     """A chart with its numbers already computed, ready for the renderer."""
 
-    chart_type: Literal["bar", "line", "pie"]
+    chart_type: ChartType
     title: str
     categories: List[str]
     series: List[SeriesData]

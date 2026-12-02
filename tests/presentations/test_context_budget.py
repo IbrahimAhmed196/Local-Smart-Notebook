@@ -42,10 +42,10 @@ def test_the_model_tag_can_be_written_in_different_ways():
  
  
 def test_the_limit_in_characters_by_model_and_language():
-    assert limit(ENGLISH, "qwen2.5:7b-instruct") == 19_572  # 5,592 tokens x 3.5
-    assert limit(ARABIC, "qwen2.5:7b-instruct") == 11_184  # 5,592 tokens x 2.0
-    assert limit(ENGLISH, "qwen2.5:3b") == 12_250
-    assert limit(ARABIC, "qwen2.5:3b") == 7_000
+    assert limit(ENGLISH, "qwen2.5:7b-instruct") == 29_078  # 5,592 tokens x 5.2, rounded down
+    assert limit(ARABIC, "qwen2.5:7b-instruct") == 15_210  # 5,592 tokens x 2.72, rounded down
+    assert limit(ENGLISH, "qwen2.5:3b") == 18_200
+    assert limit(ARABIC, "qwen2.5:3b") == 9_520
  
  
 def test_a_bigger_window_helps_the_7b_but_the_3b_stays_capped():
@@ -63,12 +63,12 @@ def test_a_fixed_number_in_the_options_overrides_everything():
  
  
 def test_the_same_arabic_document_fits_the_7b_but_not_the_3b():
-    text = document(ARABIC * 190)  # about 8,000 characters
-    check_sizes([text], ContextOptions(model_name="qwen2.5:7b-instruct", max_chars_per_document=None))
+    text = document((ARABIC * 250)[:9_521])  # one character over the 3B limit
+    check_sizes([text], ContextOptions(model_name="qwen2.5:7b-instruct", num_ctx=8192, max_chars_per_document=None))
     with pytest.raises(ContextTooLargeError) as error:
-        check_sizes([text], ContextOptions(model_name="qwen2.5:3b", max_chars_per_document=None))
+        check_sizes([text], ContextOptions(model_name="qwen2.5:3b", num_ctx=8192, max_chars_per_document=None))
     message = str(error.value)
-    assert "'doc.txt'" in message and "limit is 7,000 for qwen2.5:3b with Arabic text" in message
+    assert "'doc.txt'" in message and "limit is 9,520 for qwen2.5:3b with Arabic text" in message
  
  
 def test_the_same_size_in_english_fits_the_3b():

@@ -1,5 +1,5 @@
 from pathlib import Path
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -80,7 +80,9 @@ class Settings(BaseSettings):
         default="qwen2.5:3b",
         validation_alias=AliasChoices("PRESENTATION_MODEL", "LSN_PRESENTATION_MODEL"),
     )
-    max_presentation_slides: int = 20
+    min_presentation_slides: int = Field(default=3, ge=3)
+    max_presentation_slides: int = Field(default=20, ge=3)
+    default_presentation_slides: int = Field(default=8, ge=3)
     outline_temperature: float = Field(default=0.3, ge=0, le=2)
     slide_temperature: float = Field(default=0.1, ge=0, le=2)
     presentation_num_ctx: int = Field(default=8192, ge=512)
@@ -115,6 +117,16 @@ class Settings(BaseSettings):
     presentation_context_max_facts_per_document: int = Field(default=12, ge=1)  # CTX-04
     presentation_context_max_facts_total: int = Field(default=40, ge=1)  # CTX-04
     presentation_context_temperature: float = Field(default=0.1, ge=0, le=2)  # CTX-04
+
+    @model_validator(mode="after")
+    def _validate_presentation_slide_range(self):
+        if self.max_presentation_slides < self.min_presentation_slides:
+            raise ValueError("max_presentation_slides must be at least min_presentation_slides")
+        return self
+
+    @property
+    def presentation_slide_default(self) -> int:
+        return max(self.min_presentation_slides, min(self.default_presentation_slides, self.max_presentation_slides))
 
 
 settings = Settings()

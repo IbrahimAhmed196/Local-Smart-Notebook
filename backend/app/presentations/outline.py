@@ -9,7 +9,7 @@ from app.presentations.prompts.outline import OUTLINE_PROMPT
 from app.presentations.prompts.slide_content import render_data_files
 
 # Week 6 presentation edits (ARC-06): which layouts need a spreadsheet comes from the layout registry.
-from app.presentations.schemas.layouts import DATA_LAYOUTS, SLIDE_LAYOUTS
+from app.presentations.schemas.layouts import DATA_LAYOUTS, SLIDE_LAYOUTS, get_layout
 from app.presentations.schemas.slide_content import SourceChunk
 from app.presentations.schemas.outline import PresentationOutlineResponse
 
@@ -49,12 +49,16 @@ def generate_outline(
         or "(No document text was found. Use the topic only.)"
     )
 
+    minimum, maximum = _outline_slide_bounds(options)
+    count = f"exactly {maximum}" if minimum == maximum else f"between {minimum} and {maximum}"
     prompt = OUTLINE_PROMPT.format(
         topic=options["topic"],
-        count=_outline_slide_count(options),
+        count=count,
         audience=options["audience"],
         style=options["style"],
         layouts=", ".join(layouts),
+        deck_title_chars=get_layout("title").max_title_chars,
+        slide_title_chars=get_layout("bullet_points").max_title_chars,
         data_note=data_note,
         excerpts=excerpts,
     )
@@ -80,17 +84,18 @@ def clean_outline(
     has_data: bool,
 ) -> PresentationOutlineResponse:
     """Repair slide count, numbering, title and spreadsheet-only layouts."""
-    expected = _outline_slide_count(options)
+    minimum, maximum = _outline_slide_bounds(options)
 
     slides = sorted(
         outline.slides,
         key=lambda slide: slide.slide_number,
-    )[:expected]
+    )[:maximum]
 
     if not slides:
         raise ValueError("The model returned an outline without any slides.")
 
-    if len(slides) != expected:
+    if len(slides) < minimum:
+        expected = str(minimum) if minimum == maximum else f"{minimum} to {maximum}"
         raise ValueError(f"Expected {expected} outline slides, received {len(slides)}.")
 
     fixed = []
@@ -124,13 +129,16 @@ def clean_outline(
     )
 
 
-def _outline_slide_count(options: dict) -> int:
+def _outline_slide_bounds(options: dict) -> tuple[int, int]:
     """Reserve one slide for Sources when that option is enabled."""
-    total = int(options["num_slides"])
+    count = options.get("num_slides", settings.presentation_slide_default)
+    if count is None or count == "auto":
+        minimum = options.get("min_slides") or settings.min_presentation_slides
+        maximum = options.get("max_slides") or settings.max_presentation_slides
+    else:
+        minimum = maximum = int(count)
+
     reserved = 1 if options.get("include_sources_slide", True) else 0
-    count = total - reserved
-
-    if count < 2:
+    if minimum - reserved < 2:
         raise ValueError("Allow at least two content slides plus the optional Sources slide.")
-
-    return count
+    return minimum - reserved, maximum - reserved

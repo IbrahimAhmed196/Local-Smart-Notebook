@@ -9,7 +9,7 @@ To add a layout: add one LayoutSpec here, one prompt rule in presentations/promp
 render function in presentations/pptx/layouts/ (tests/presentations/test_layouts.py fails if the renderer or the rule is missing;
 the step-by-step guide is docs/presentation-architecture.md).
 
-This file imports nothing from the app, so every layer can import it without a circular import.
+Data limits are read lazily from the spreadsheet validators' settings.
 """
 
 from dataclasses import dataclass
@@ -22,7 +22,11 @@ class LayoutSpec:
     aliases: Tuple[str, ...] = ()  # other spellings the model or the renderer accepts
     min_bullets: int = 0  # per column; asked for in the prompt
     max_bullets: int = 0  # per column; the agent trims to this (0 = the layout has no bullets)
-    max_words_per_bullet: int = 18  # asked for in the prompt
+    max_words_per_bullet: int = 0
+    max_bullet_chars: int = 0
+    max_slide_chars: int = 0  # title, subtitle and both bullet lists together; excludes notes, footers and chart/table data
+    max_title_chars: int = 68
+    max_subtitle_chars: int = 0
     columns: int = 1  # 2 = right_bullets is used as well
     required: Tuple[str, ...] = ()  # SlideContent fields that must be filled, else the slide is a bullet slide
     selectable: bool = True  # False = only the renderer chooses it; the outline and the model never do
@@ -32,26 +36,47 @@ class LayoutSpec:
         """True for layouts built from a spreadsheet (they need a chart or a table)."""
         return bool({"chart", "table"} & set(self.required))
 
+    @property
+    def chart_limits(self) -> dict[str, int]:
+        if "chart" not in self.required:
+            return {}
+        from app.presentations.data import limits
+
+        return {
+            "max_series": limits.MAX_CHART_SERIES,
+            "max_bar_categories": limits.MAX_BAR_CATEGORIES,
+            "max_line_points": limits.MAX_LINE_POINTS,
+            "max_pie_slices": limits.MAX_PIE_SLICES,
+        }
+
+
+# The final bullet slide uses the narrower closing card, so both text layouts use its budget.
+_TEXT_BUDGET = dict(min_bullets=3, max_bullets=5, max_words_per_bullet=16, max_bullet_chars=72, max_slide_chars=415)
 
 LAYOUTS: Tuple[LayoutSpec, ...] = (
-    LayoutSpec("title"),
-    LayoutSpec(
-        "bullet_points",
-        aliases=("bullets", "bullet_point", "bullet"),
-        min_bullets=3,
-        max_bullets=5,
-    ),
+    LayoutSpec("title", max_slide_chars=180, max_title_chars=80, max_subtitle_chars=100),
+    LayoutSpec("bullet_points", aliases=("bullets", "bullet_point", "bullet"), **_TEXT_BUDGET),
     LayoutSpec(
         "two_columns",
         aliases=("two_column", "two_cols", "comparison"),
         min_bullets=2,
         max_bullets=4,
+        max_words_per_bullet=14,
+        max_bullet_chars=75,
+        max_slide_chars=600,
         columns=2,
     ),
-    LayoutSpec("chart", min_bullets=1, max_bullets=3, required=("chart",)),
-    LayoutSpec("table", min_bullets=1, max_bullets=3, required=("table",)),
+    LayoutSpec(
+        "chart", min_bullets=1, max_bullets=3, max_words_per_bullet=14,
+        max_bullet_chars=85, max_slide_chars=320, required=("chart",),
+    ),
+    # The table renderer leaves only a short strip below the grid for supporting text.
+    LayoutSpec(
+        "table", min_bullets=1, max_bullets=2, max_words_per_bullet=14,
+        max_bullet_chars=80, max_slide_chars=230, required=("table",),
+    ),
     # The renderer gives this look to the last text slide; the model is never asked for it.
-    LayoutSpec("closing", aliases=("conclusion",), min_bullets=3, max_bullets=5, selectable=False),
+    LayoutSpec("closing", aliases=("conclusion",), selectable=False, **_TEXT_BUDGET),
 )
 
 DEFAULT_LAYOUT = "bullet_points"  # the contract: an unknown layout is a bullet slide

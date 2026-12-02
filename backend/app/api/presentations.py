@@ -1,10 +1,12 @@
 from fastapi import APIRouter, Depends, Response, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_owned_notebook, get_owned_presentation
 from app.database.database import get_db
 from app.database.models import Notebook, Presentation
+from app.presentations.repository import InvalidPresentationDocuments
 from app.presentations.schemas.slide_content import PresentationContent
 from app.schemas.presentations import (
     PresentationCreate,
@@ -23,7 +25,7 @@ router = APIRouter(tags=["Presentations"], dependencies=[Depends(get_current_use
 @router.get(
     "/presentations/options",
     response_model=PresentationOptionsOut,
-    summary="Themes, layouts and limits (for the frontend form)",
+    summary="Available presentation capabilities and request limits",
 )
 def options():
     return PresentationOptionsOut.current()
@@ -40,7 +42,12 @@ def create_presentation(
     notebook: Notebook = Depends(get_owned_notebook),
     db: Session = Depends(get_db),
 ):
-    return service.create_presentation(db, notebook, data)
+    try:
+        return service.create_presentation(db, notebook, data)
+    except InvalidPresentationDocuments as exc:
+        raise RequestValidationError([
+            {"loc": ("body", "document_ids"), "msg": exc.detail, "type": "value_error"},
+        ]) from exc
 
 
 @router.get(

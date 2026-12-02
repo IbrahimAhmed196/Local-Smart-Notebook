@@ -3,14 +3,15 @@
 OUTLINE_PROMPT = """Create the outline of a presentation.
  
 TOPIC: {topic}
-NUMBER OF SLIDES: exactly {count}
+NUMBER OF SLIDES: {count}
 AUDIENCE: {audience}
 STYLE: {style}
  
 RULES:
-- slide_number goes from 1 to {count}. Slide 1 has layout_type "title".
+- Number outline slides consecutively starting at 1. Slide 1 has layout_type "title".
 - layout_type must be one of: {layouts}.
-- Every slide has a short title and a one-sentence purpose that says what the slide must show.
+- Use at most {deck_title_chars} characters for the deck title and {slide_title_chars} for other slide titles.
+- Give each slide a one-sentence purpose that says what the slide must show.
 - Follow a logical order: introduction, the main points, then a closing slide.
 - Write in the same language as the DOCUMENT EXCERPTS.
 - Preserve explicit user requirements in each relevant slide's purpose.

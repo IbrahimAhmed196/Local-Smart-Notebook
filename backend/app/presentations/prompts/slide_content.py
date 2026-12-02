@@ -63,11 +63,11 @@ ORIGINAL USER REQUEST:
 
 LAYOUT RULES:
 {layout_rules}
+{text_budget}
 
 GENERAL RULES:
 - Use only facts that appear in the SOURCES. Do not invent facts, names or numbers.
 - For every bullet, list in "source_ids" the ids of the sources that support it (for example ["S1"]). Use only ids shown below.
-- Keep each bullet short: one idea, at most {max_words} words.
 - Write in the same language as the SOURCES.
 - "speaker_notes": 2 to 4 sentences the presenter can say aloud for this slide.
 - Leave every field the layout does not use empty (or null).
@@ -185,6 +185,18 @@ def build_slide_prompt(
     feedback: str = "",
 ) -> str:
     spec = get_layout(layout)
+    text_budget = (
+        f"Keep each bullet to one idea, at most {spec.max_words_per_bullet} words "
+        f"and {spec.max_bullet_chars} characters."
+        if spec.max_bullets else f"Use at most {spec.max_subtitle_chars} characters in the subtitle."
+    )
+    text_budget += f" Keep the title, subtitle and bullets within {spec.max_slide_chars} characters combined."
+    chart = spec.chart_limits
+    if chart:
+        text_budget += (
+            f" Chart limits: {chart['max_series']} series, {chart['max_bar_categories']} bar categories, "
+            f"{chart['max_line_points']} line points or {chart['max_pie_slices']} pie slices."
+        )
     return TEMPLATE.format(
         presentation_title=presentation_title,
         audience=audience,
@@ -195,7 +207,7 @@ def build_slide_prompt(
         layout=layout,
         user_request=user_request,
         layout_rules=LAYOUT_RULES[layout].format(min=spec.min_bullets, max=spec.max_bullets),
-        max_words=spec.max_words_per_bullet,
+        text_budget=text_budget,
         max_table_columns=limits.MAX_TABLE_COLUMNS,
         max_table_rows=limits.MAX_TABLE_ROWS,
         sources=render_sources(sources),

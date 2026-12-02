@@ -3,7 +3,10 @@ from io import BytesIO
 import pytest
 from pptx import Presentation as PptxPresentation
 
+from app.core.config import settings
 from app.database.models import Presentation, PresentationStatus
+from app.presentations.data import limits
+from app.presentations.schemas.layouts import SLIDE_LAYOUTS
 from app.services import presentation_service as service
 
 
@@ -173,3 +176,61 @@ def test_missing_artifact_returns_404(client, auth, created_presentation, db):
         headers=auth,
     )
     assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "payload, field",
+    [
+        ({"num_slides": 2}, "num_slides"),
+        ({"num_slides": 21}, "num_slides"),
+        ({"document_ids": []}, "document_ids"),
+        ({"document_ids": [9999]}, "document_ids"),
+        ({"num_slides": "auto", "min_slides": 6, "max_slides": 4}, "max_slides"),
+        ({"num_slides": None, "min_slides": 2}, "min_slides"),
+        ({"num_slides": None, "max_slides": 21}, "max_slides"),
+        ({"num_slides": 6, "max_slides": 10}, "num_slides"),
+    ],
+)
+def test_invalid_create_returns_field_errors_before_generation(client, auth, notebook_id, fake_generator, payload, field):
+    response = client.post(
+        f"/notebooks/{notebook_id}/presentations", headers=auth, json={"topic": "Sales review", **payload},
+    )
+    assert response.status_code == 422, response.text
+    assert any(error["loc"] == ["body", field] for error in response.json()["detail"])
+    assert fake_generator.calls == []
+
+
+@pytest.mark.parametrize("count", [None, "auto"])
+def test_create_passes_automatic_slide_bounds_to_the_job(client, auth, notebook_id, fake_generator, count):
+    response = client.post(
+        f"/notebooks/{notebook_id}/presentations",
+        headers=auth,
+        json={"topic": "Sales review", "num_slides": count, "min_slides": 4, "max_slides": 7},
+    )
+    assert response.status_code == 202, response.text
+    options = fake_generator.calls[0]["options"]
+    assert (options["num_slides"], options["min_slides"], options["max_slides"]) == (count, 4, 7)
+
+
+def test_options_match_create_validation_and_actual_capabilities(client, auth, notebook_id, monkeypatch, fake_generator):
+    monkeypatch.setattr(settings, "min_presentation_slides", 4)
+    monkeypatch.setattr(settings, "max_presentation_slides", 6)
+    response = client.get("/presentations/options", headers=auth)
+    assert response.status_code == 200
+    options = response.json()
+    assert (options["min_slides"], options["max_slides"], options["default_slides"]) == (4, 6, 6)
+    assert options["layouts"] == list(SLIDE_LAYOUTS)
+    assert options["chart_types"] == ["bar", "line", "pie"]
+    assert options["languages"] == ["en", "ar"]
+    assert options["image_modes"] == ["none"]
+    assert options["supports_auto_slide_count"] is True
+    assert options["chart_limits"]["max_series"] == limits.MAX_CHART_SERIES
+    assert options["table_limits"]["max_columns"] == limits.MAX_TABLE_COLUMNS
+
+    url = f"/notebooks/{notebook_id}/presentations"
+    response = client.post(url, headers=auth, json={"topic": "Sales review"})
+    assert response.status_code == 202, response.text
+    assert response.json()["options"]["num_slides"] == options["default_slides"]
+    response = client.post(url, headers=auth, json={"topic": "Sales review", "num_slides": 7})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "num_slides"]

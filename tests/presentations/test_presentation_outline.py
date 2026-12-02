@@ -72,6 +72,27 @@ def test_invalid_outline_schema_is_rejected(scripted_llm):
         )
 
 
+@pytest.mark.parametrize("count", [3, 5, 6])
+def test_auto_outline_uses_bounds_and_reserves_sources(scripted_llm, count):
+    draft = outline_response()
+    draft["slides"] = [
+        {**draft["slides"][1], "slide_number": i, "title": f"Slide {i}"}
+        for i in range(1, count + 1)
+    ]
+    client = scripted_llm(draft)
+    options = PresentationCreate(topic="Sales review", num_slides="auto", min_slides=4, max_slides=6).model_dump()
+    outline = generate_outline(client, options, chunks=[], data_names=[])
+    assert len(outline.slides) == min(count, 5)
+    assert "NUMBER OF SLIDES: between 3 and 5" in client.calls[0]["prompt"]
+
+
+def test_auto_outline_rejects_returns_below_minimum(scripted_llm):
+    client = scripted_llm(outline_response())
+    options = PresentationCreate(topic="Sales review", num_slides=None, min_slides=4, max_slides=6).model_dump()
+    with pytest.raises(ValueError, match="Expected 3 to 5 outline slides, received 2"):
+        generate_outline(client, options, chunks=[], data_names=[])
+
+
 @pytest.mark.parametrize("check_ready", [True, False])
 def test_generator_uses_one_client_for_outline_and_slide_content(scripted_llm, check_ready):
     client = scripted_llm(

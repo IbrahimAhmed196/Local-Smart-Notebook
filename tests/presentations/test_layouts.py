@@ -149,10 +149,40 @@ def make_prompt(layout):
 def test_the_prompt_asks_for_the_numbers_the_registry_holds(name):
     spec = get_layout(name)
     prompt = make_prompt(name)
-    assert f"at most {spec.max_words_per_bullet} words" in prompt
+    assert f"within {spec.max_slide_chars} characters combined" in prompt
     if spec.max_bullets:
+        assert f"at most {spec.max_words_per_bullet} words and {spec.max_bullet_chars} characters" in prompt
         assert f"{spec.min_bullets} to {spec.max_bullets} " in prompt
+    else:
+        assert f"at most {spec.max_subtitle_chars} characters in the subtitle" in prompt
     assert "{min}" not in prompt and "{max}" not in prompt  # every placeholder was filled
+
+
+@pytest.mark.parametrize(
+    "name, budget",
+    [
+        ("title", (0, 0, 0, 0, 180, 80, 100)),
+        ("bullet_points", (3, 5, 16, 72, 415, 68, 0)),
+        ("two_columns", (2, 4, 14, 75, 600, 68, 0)),
+        ("chart", (1, 3, 14, 85, 320, 68, 0)),
+        ("table", (1, 2, 14, 80, 230, 68, 0)),
+        ("closing", (3, 5, 16, 72, 415, 68, 0)),
+    ],
+)
+def test_readability_budget_by_layout(name, budget):
+    spec = get_layout(name)
+    assert (
+        spec.min_bullets, spec.max_bullets, spec.max_words_per_bullet,
+        spec.max_bullet_chars, spec.max_slide_chars, spec.max_title_chars, spec.max_subtitle_chars,
+    ) == budget
+
+
+def test_chart_layout_reads_the_data_limits(monkeypatch):
+    from app.presentations.data import limits
+
+    monkeypatch.setattr(limits, "MAX_BAR_CATEGORIES", 9)
+    assert get_layout("chart").chart_limits["max_bar_categories"] == 9
+    assert "9 bar categories" in make_prompt("chart")
 
 
 def test_changing_one_registry_entry_changes_both_the_prompt_and_the_trimming(monkeypatch):

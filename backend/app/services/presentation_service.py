@@ -6,7 +6,6 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from app.artifacts import manager as artifacts
-from app.core.config import settings
 from app.core.exceptions import ConflictError, InvalidFileError, NotFoundError
 from app.database.models import Notebook, Presentation, PresentationStatus
 from app.jobs.manager import job_manager
@@ -18,8 +17,6 @@ from app.schemas.presentations import PresentationCreate
 
 
 def create_presentation(db: Session, notebook: Notebook, data: PresentationCreate) -> Presentation:
-    if data.num_slides > settings.max_presentation_slides:
-        raise InvalidFileError(f"num_slides cannot be more than {settings.max_presentation_slides}.")
     selected_documents(db, notebook, data.document_ids)
     p = Presentation(
         notebook_id=notebook.id,

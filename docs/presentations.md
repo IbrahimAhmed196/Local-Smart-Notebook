@@ -41,7 +41,7 @@ Spreadsheet identifiers must match the actual file. Units belong in display titl
 The [README](../README.md#presentation-endpoints) lists all presentation endpoints. All require authentication and enforce notebook or presentation ownership. Paths below assume the default empty API prefix.
 
 1. Upload your source files to a notebook.
-2. Call `GET /presentations/options` to obtain available themes, layouts, directions, and slide limits.
+2. Call `GET /presentations/options` for themes, layouts, directions, chart types, chart and table limits, and slide-count bounds. `languages` lists the English and Arabic renderer labels selected automatically. `image_modes` contains `none`.
 3. Submit `POST /notebooks/{notebook_id}/presentations` with a request such as:
 
 ```json
@@ -58,7 +58,9 @@ The [README](../README.md#presentation-endpoints) lists all presentation endpoin
 }
 ```
 
-Replace the document IDs with IDs belonging to your notebook. Omit `document_ids`, or set it to `null`, to use all notebook documents.
+Replace the document IDs with IDs belonging to your notebook. Omit `document_ids`, or set it to `null`, to use all notebook documents. An empty list or an ID outside the notebook returns HTTP `422` for `document_ids`.
+
+Omit `num_slides` to use the configured fixed default. Send `null` or `"auto"` for automatic count, with optional `min_slides` and `max_slides` within the limits returned by the options endpoint. The bounds apply to the requested count, including the slot reserved for Sources when enabled. Sources is only drawn when there are sources to list, and long tables may still add continuation slides.
 
 4. The create request returns HTTP `202` and a presentation record. Use its `id` to poll `GET /presentations/{presentation_id}`. There is no separate public job ID.
 5. Status progresses through `PENDING` and `RUNNING`, then `COMPLETED` or `FAILED`. The response also includes `stage`, `warnings`, `error`, and a `download_url` when complete.
