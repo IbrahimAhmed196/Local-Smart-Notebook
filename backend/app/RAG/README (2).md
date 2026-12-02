@@ -110,9 +110,10 @@ Expected: total chunks = N, vector dim = 768, `user_id` and `conversation_id` fi
 
 ### Step 5: Retrieval
 ```
-$env:HF_HUB_OFFLINE = "1"
-python retrieval.py
-```
+Fix 3: Make it permanent for your user
+setx HF_HUB_OFFLINE 1
+
+Close and reopen VS Code afterwards, since existing terminals don't see the change.
 `HF_HUB_OFFLINE=1` stops the model from contacting huggingface.co on every run (this removes the long "Retrying in 8s" messages). It requires the model to be downloaded already, so run `vector_store.py` once with internet first.
 
 To make it automatic, add these lines at the very top of `embed_nomic.py`:
