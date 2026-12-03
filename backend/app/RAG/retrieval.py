@@ -33,7 +33,7 @@ from vector_store import collection, search
 
 DEFAULT_TOP_K = 5          # chunks sent to the LLM
 FETCH_K = 20               # candidates pulled from Chroma before filtering
-MIN_SCORE = 0.30           # cosine similarity (1.0 = identical). TUNE THIS, see README notes.
+MIN_SCORE = 0.6           # cosine similarity (1.0 = identical). TUNE THIS, see README notes.
 MAX_CONTEXT_CHARS = 12000  # hard cap on the context text sent to the LLM
 
 
