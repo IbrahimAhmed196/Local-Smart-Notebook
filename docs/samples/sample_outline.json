@@ -6,31 +6,107 @@
       "slide_number": 1,
       "title": "Sales Review 2025",
       "purpose": "Introduce the review",
-      "layout_type": "title"
+      "layout_type": "title",
+      "section": null,
+      "key_points": [],
+      "source_hints": [],
+      "data_hint": null,
+      "image_intent": null,
+      "left_title": null,
+      "right_title": null
     },
     {
       "slide_number": 2,
       "title": "Key Findings",
       "purpose": "Summarise the main results",
-      "layout_type": "bullet_points"
+      "layout_type": "bullet_points",
+      "section": null,
+      "key_points": [],
+      "source_hints": [],
+      "data_hint": null,
+      "image_intent": null,
+      "left_title": null,
+      "right_title": null
     },
     {
       "slide_number": 3,
       "title": "Strengths and Risks",
       "purpose": "Contrast what works with what does not",
-      "layout_type": "two_columns"
+      "layout_type": "two_columns",
+      "section": null,
+      "key_points": [],
+      "source_hints": [],
+      "data_hint": null,
+      "image_intent": null,
+      "left_title": null,
+      "right_title": null
     },
     {
       "slide_number": 4,
       "title": "Revenue by Region",
       "purpose": "Show which regions earn the most",
-      "layout_type": "chart"
+      "layout_type": "chart",
+      "section": null,
+      "key_points": [],
+      "source_hints": [],
+      "data_hint": null,
+      "image_intent": null,
+      "left_title": null,
+      "right_title": null
     },
     {
       "slide_number": 5,
       "title": "Sample of the Data",
       "purpose": "Show the underlying rows",
-      "layout_type": "table"
+      "layout_type": "table",
+      "section": null,
+      "key_points": [],
+      "source_hints": [],
+      "data_hint": null,
+      "image_intent": null,
+      "left_title": null,
+      "right_title": null
+    },
+    {
+      "slide_number": 6,
+      "title": "Laptops versus Phones",
+      "purpose": "Set the two product lines side by side",
+      "layout_type": "comparison",
+      "section": null,
+      "key_points": [],
+      "source_hints": [],
+      "data_hint": null,
+      "image_intent": null,
+      "left_title": "Laptops",
+      "right_title": "Phones"
+    },
+    {
+      "slide_number": 7,
+      "title": "The Year in Numbers",
+      "purpose": "Show the three figures that matter most",
+      "layout_type": "stat_highlight",
+      "section": null,
+      "key_points": [],
+      "source_hints": [],
+      "data_hint": null,
+      "image_intent": null,
+      "left_title": null,
+      "right_title": null
+    },
+    {
+      "slide_number": 8,
+      "title": "Conclusion",
+      "purpose": "Leave the audience with the main messages",
+      "layout_type": "conclusion",
+      "section": null,
+      "key_points": [],
+      "source_hints": [],
+      "data_hint": null,
+      "image_intent": null,
+      "left_title": null,
+      "right_title": null
     }
-  ]
+  ],
+  "language": null,
+  "sections": []
 }

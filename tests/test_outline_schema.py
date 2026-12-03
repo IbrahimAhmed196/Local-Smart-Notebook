@@ -38,8 +38,7 @@ def test_every_registry_layout_is_accepted_and_nothing_else():
         assert item(name).layout_type == name
     with pytest.raises(ValidationError):
         item("timeline")
-    with pytest.raises(ValidationError):
-        item("closing")  # in the registry, but not selectable by the model
+    assert item("closing").layout_type == "conclusion"  # an alias of the explicit conclusion layout (OUT-03)
  
  
 def test_a_rejected_layout_says_which_names_are_allowed():
@@ -49,7 +48,8 @@ def test_a_rejected_layout_says_which_names_are_allowed():
  
 def test_spelling_variants_are_mapped_to_the_real_layout_name():
     assert item("Bullet Points").layout_type == "bullet_points"
-    assert item("comparison").layout_type == "two_columns"
+    assert item("comparison").layout_type == "comparison"  # OUT-02: a layout of its own, no longer an alias
+    assert item("Key Figures").layout_type == "stat_highlight"
  
  
 def test_the_json_schema_sent_to_ollama_lists_exactly_the_registry_layouts():

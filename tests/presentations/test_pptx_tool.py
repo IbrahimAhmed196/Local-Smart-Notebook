@@ -51,11 +51,11 @@ def test_build_pptx_preserves_layouts_titles_and_notes(tmp_path, sample_deck, th
 
 
 def test_final_bullet_slide_keeps_title_and_notes(tmp_path, sample_deck):
-    # The renderer gives the last bullet slide its internal closing layout.
+    # REN-03: a bullet slide stays a bullet slide even when it is the last one; the deck already ends with a conclusion.
     sample_deck.slides.append(
         SlideContent(
-            slide_number=6,
-            title="Conclusion",
+            slide_number=9,
+            title="Appendix",
             layout_type="bullet_points",
             bullets=[{"text": "Focus on the strongest regions."}],
             speaker_notes="Summarize the recommended next steps.",
@@ -67,8 +67,8 @@ def test_final_bullet_slide_keeps_title_and_notes(tmp_path, sample_deck):
 
     reopened = PptxPresentation(path)
 
-    assert len(reopened.slides) == 6
-    assert reopened.slides[-1].shapes.title.text == "Conclusion"
+    assert len(reopened.slides) == len(sample_deck.slides)
+    assert reopened.slides[-1].shapes.title.text == "Appendix"
     assert reopened.slides[-1].notes_slide.notes_text_frame.text == ("Summarize the recommended next steps.")
 
 
@@ -79,21 +79,23 @@ def test_table_rendering_preserves_identifiers_and_formats_values_by_column(tmp_
     data = build_table_data(TableSpec(document_id=1, columns=columns), [DataSource(1, csv.name, csv)])
     assert data.column_formats == ["year", "id", "id", "currency", "percent", "date"]
     assert data.rows[0][2] == "00123"
-    sample_deck.slides[-1].table = data
+    at = next(i for i, slide in enumerate(sample_deck.slides) if slide.layout_type == "table")
+    sample_deck.slides[at].table = data
 
     path = build_pptx(sample_deck, tmp_path / "metrics.pptx", include_sources_slide=False)
-    rendered = next(shape.table for shape in PptxPresentation(path).slides[-1].shapes if shape.has_table)
+    rendered = next(shape.table for shape in PptxPresentation(path).slides[at].shapes if shape.has_table)
     assert [rendered.cell(1, index).text for index in range(len(columns))] == [
         "2023", "12345", "00123", "1,500.00", "12.5%", "2023-02-01",
     ]
 
 
 def test_legacy_table_without_column_formats_still_renders_years_and_ids_without_grouping(tmp_path, sample_deck):
-    sample_deck.slides[-1].table = TableData(
+    at = next(i for i, slide in enumerate(sample_deck.slides) if slide.layout_type == "table")
+    sample_deck.slides[at].table = TableData(
         title="Records", columns=["Year", "ID", "Phone", "Sales"], rows=[[2023, 12345, 54321, 2000]], source="legacy",
     )
     path = build_pptx(sample_deck, tmp_path / "legacy.pptx", include_sources_slide=False)
-    rendered = next(shape.table for shape in PptxPresentation(path).slides[-1].shapes if shape.has_table)
+    rendered = next(shape.table for shape in PptxPresentation(path).slides[at].shapes if shape.has_table)
     assert [rendered.cell(1, index).text for index in range(4)] == ["2023", "12345", "54321", "2,000"]
 
 

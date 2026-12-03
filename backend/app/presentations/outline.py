@@ -5,7 +5,7 @@ from threading import Event
 
 from app.core.config import settings
 from app.llm.base import LlmClient
-from app.presentations.prompts.outline import OUTLINE_PROMPT
+from app.presentations.prompts.outline import LAYOUT_NOTES, OUTLINE_PROMPT
 from app.presentations.prompts.slide_content import render_data_files
 
 # Week 6 presentation edits (ARC-06): which layouts need a spreadsheet comes from the layout registry.
@@ -51,12 +51,14 @@ def generate_outline(
 
     minimum, maximum = _outline_slide_bounds(options)
     count = f"exactly {maximum}" if minimum == maximum else f"between {minimum} and {maximum}"
+    layout_notes = "".join(f"{LAYOUT_NOTES[layout]}\n" for layout in layouts if layout in LAYOUT_NOTES)
     prompt = OUTLINE_PROMPT.format(
         topic=options["topic"],
         count=count,
         audience=options["audience"],
         style=options["style"],
         layouts=", ".join(layouts),
+        layout_notes=layout_notes,
         deck_title_chars=get_layout("title").max_title_chars,
         slide_title_chars=get_layout("bullet_points").max_title_chars,
         data_note=data_note,

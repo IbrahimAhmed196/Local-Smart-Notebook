@@ -6,6 +6,7 @@ Sources are shown to the model under short ids (S1, S2 ...) so it can cite them 
 
 from typing import Dict, Optional, Sequence
 
+from app.core.config import settings
 from app.presentations.data import ColumnProfile, DataFact, SourceCatalog, limits
 from app.presentations.schemas.layouts import get_layout
 from app.presentations.schemas.slide_content import SourceChunk
@@ -13,6 +14,8 @@ from app.presentations.schemas.slide_content import SourceChunk
 # Week 6 presentation edits (ARC-06): the bullet counts below are {min} / {max} placeholders that are filled
 # from the layout registry (presentations/schemas/layouts.py), so the prompt can never ask for a different number than the
 # code enforces. Adding a layout needs a rule here too (tests/presentations/test_layouts.py checks it).
+# Week 6 presentation edits (OUT-02 / OUT-03 / OUT-04): comparison, stat_highlight and conclusion. Their extra numbers
+# ({min_stats}, {max_stats}, {max_next_steps}) come from the registry as well; the character limits are in the text budget.
 LAYOUT_RULES: Dict[str, str] = {
     "title": (
         'Write only a one-line "subtitle" that says what the presentation is about. '
@@ -22,6 +25,13 @@ LAYOUT_RULES: Dict[str, str] = {
     "two_columns": (
         'Write {min} to {max} bullets in "bullets" (left column) and {min} to {max} in "right_bullets" (right column). '
         "The two columns should complement or contrast each other."
+    ),
+    "comparison": (
+        'Write a comparison of two sides. "left_title" and "right_title" name the two sides in a few words, '
+        'for example "Before" and "After" or "Option A" and "Option B". '
+        'Write {min} to {max} bullets in "bullets" (the left side) and the same number in "right_bullets" (the right side). '
+        "The bullets are aligned: the first bullet of each side covers the same aspect, then the second, and so on. "
+        "Each bullet describes only its own side; do not repeat the name of the side in every bullet."
     ),
     "chart": (
         'Fill "chart" using ONLY identifiers from DATA FILES. '
@@ -54,6 +64,20 @@ LAYOUT_RULES: Dict[str, str] = {
         'Sort and filter columns must come from the same sheet, even if omitted from "columns". '
         "Never generate cell values; Python reads them from the spreadsheet. "
         'Write {min} to {max} supporting bullets in "bullets". Leave "right_bullets" empty.'
+    ),
+    "stat_highlight": (
+        'Write {min_stats} to {max_stats} big figures in "stats". Each figure has "value" (the number exactly as it is written '
+        'in a source, with its unit or % sign), "label" (what the number measures), an optional short "note" '
+        '(one line of context) and "source_ids" (the source or data fact that contains the number). '
+        "Copy numbers; never calculate, round, convert or estimate one. A figure whose number is not in a source "
+        "it cites is removed from the slide.{data_route} "
+        'Leave "bullets" and "right_bullets" empty.'
+    ),
+    "conclusion": (
+        'This is the last slide. Write {min} to {max} short takeaways in "bullets": the most important things '
+        "the audience should remember. Do not introduce new facts and do not repeat an earlier bullet word for word. "
+        'Optionally write up to {max_next_steps} concrete next steps or a call to action in "next_steps"; '
+        'leave "next_steps" empty when the sources suggest none. Leave "right_bullets" empty.'
     ),
 }
 
@@ -164,9 +188,18 @@ def render_data_files(catalog: Sequence[SourceCatalog]) -> str:
 
 # Week 6 presentation edits (DAT-06): the facts Python computed from the finished chart / table. They are shown as
 # citable sources D1, D2 ... and are the only numbers a bullet about the data may use.
-def render_data_facts(facts: Sequence[DataFact]) -> str:
+def render_data_facts(facts: Sequence[DataFact], layout: str = "") -> str:
     if not facts:
         return ""
+    if layout == "stat_highlight":  # OUT-04: the figures themselves come from the facts
+        lines = ["", "DATA FACTS (computed by Python from the spreadsheet you named; nothing is drawn from it):"]
+        lines += [f"[{fact.fact_id}] {fact.text}" for fact in facts]
+        lines.append('Write the figures ("stats") and the speaker notes now; leave "chart" and "table" null.')
+        lines.append(
+            'Take each figure from DATA FACTS or SOURCES and copy its number exactly. '
+            'Put the fact id in "source_ids", for example ["D1"].'
+        )
+        return "\n".join(lines) + "\n"
     lines = ["", "DATA FACTS (computed by Python from the spreadsheet; the chart or table is already built):"]
     lines += [f"[{fact.fact_id}] {fact.text}" for fact in facts]
     lines.append('Write the bullets and speaker notes now; leave "chart" and "table" null.')
@@ -174,6 +207,16 @@ def render_data_facts(facts: Sequence[DataFact]) -> str:
         'Bullets about the data may use only the numbers in DATA FACTS. Put the fact id in "source_ids", for example ["D1"].'
     )
     return "\n".join(lines) + "\n"
+
+
+def _stat_data_route(catalog: Sequence[SourceCatalog]) -> str:
+    """The sentence that lets a stat_highlight slide take its figures from a spreadsheet (empty when that cannot work)."""
+    if not catalog or not settings.presentation_slide_data_facts:
+        return ""
+    return (
+        ' To use figures from a spreadsheet, fill "chart" with the data to summarise (it is not drawn; '
+        'Python then computes DATA FACTS from it) and leave "stats" empty until DATA FACTS are shown.'
+    )
 
 
 def build_slide_prompt(
@@ -192,11 +235,22 @@ def build_slide_prompt(
     feedback: str = "",
 ) -> str:
     spec = get_layout(layout)
-    text_budget = (
-        f"Keep each bullet to one idea, at most {spec.max_words_per_bullet} words "
-        f"and {spec.max_bullet_chars} characters."
-        if spec.max_bullets else f"Use at most {spec.max_subtitle_chars} characters in the subtitle."
-    )
+    if spec.max_bullets:
+        text_budget = (
+            f"Keep each bullet to one idea, at most {spec.max_words_per_bullet} words "
+            f"and {spec.max_bullet_chars} characters."
+        )
+    elif spec.max_stats:
+        text_budget = (
+            f"Keep each figure's value within {spec.max_stat_value_chars} characters, its label within "
+            f"{spec.max_stat_label_chars} and its note within {spec.max_stat_note_chars}."
+        )
+    else:
+        text_budget = f"Use at most {spec.max_subtitle_chars} characters in the subtitle."
+    if spec.max_side_title_chars:
+        text_budget += f" Keep each side title within {spec.max_side_title_chars} characters."
+    if spec.max_next_steps:
+        text_budget += " Each next step follows the same word and character limits as a takeaway."
     text_budget += f" Keep the title, subtitle and bullets within {spec.max_slide_chars} characters combined."
     chart = spec.chart_limits
     if chart:
@@ -213,12 +267,19 @@ def build_slide_prompt(
         purpose=purpose,
         layout=layout,
         user_request=user_request,
-        layout_rules=LAYOUT_RULES[layout].format(min=spec.min_bullets, max=spec.max_bullets),
+        layout_rules=LAYOUT_RULES[layout].format(
+            min=spec.min_bullets,
+            max=spec.max_bullets,
+            min_stats=spec.min_stats,
+            max_stats=spec.max_stats,
+            max_next_steps=spec.max_next_steps,
+            data_route=_stat_data_route(catalog),
+        ),
         text_budget=text_budget,
         max_table_columns=limits.MAX_TABLE_COLUMNS,
         max_table_rows=limits.MAX_TABLE_ROWS,
         sources=render_sources(sources),
         data_files=render_data_files(catalog),
-        data_facts=render_data_facts(facts),
+        data_facts=render_data_facts(facts, layout),
         feedback=feedback,
     )

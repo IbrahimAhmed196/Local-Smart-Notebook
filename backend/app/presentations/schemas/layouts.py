@@ -9,11 +9,16 @@ To add a layout: add one LayoutSpec here, one prompt rule in presentations/promp
 render function in presentations/pptx/layouts/ (tests/presentations/test_layouts.py fails if the renderer or the rule is missing;
 the step-by-step guide is docs/presentation-architecture.md).
 
+Week 6 presentation edits (OUT-02 / OUT-03 / OUT-04): `comparison`, `conclusion` (it replaces the renderer-only `closing`) and
+`stat_highlight` are layouts of their own. `closing` stays as an alias of `conclusion`.
+
 Data limits are read lazily from the spreadsheet validators' settings.
 """
 
 from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
+
+DEFAULT_LAYOUT = "bullet_points"  # the contract: an unknown layout is a bullet slide
 
 
 @dataclass(frozen=True)
@@ -28,8 +33,18 @@ class LayoutSpec:
     max_title_chars: int = 68
     max_subtitle_chars: int = 0
     columns: int = 1  # 2 = right_bullets is used as well
-    required: Tuple[str, ...] = ()  # SlideContent fields that must be filled, else the slide is a bullet slide
+    required: Tuple[str, ...] = ()  # SlideContent fields that must be filled, else the `fallback` layout is used
     selectable: bool = True  # False = only the renderer chooses it; the outline and the model never do
+    # --- OUT-02 / OUT-03 / OUT-04 ---
+    fallback: str = DEFAULT_LAYOUT  # the layout drawn when a field in `required` is empty (comparison -> two_columns)
+    max_side_title_chars: int = 0  # comparison: the title above each side (0 = the layout has no side titles)
+    max_next_steps: int = 0  # conclusion: optional "next steps" after the takeaways (0 = the layout has none)
+    min_stats: int = 0  # stat_highlight: how many big figures the prompt asks for ...
+    max_stats: int = 0  # ... and how many the agent keeps (0 = the layout has no figures)
+    max_stat_value_chars: int = 0  # the big number itself, with its unit: "632,000", "12.5%", "EGP 4.2M"
+    max_stat_label_chars: int = 0  # what the number measures
+    max_stat_note_chars: int = 0  # optional one-line context under the label
+    optional_data: bool = False  # may take its numbers from a spreadsheet (the slide writer then shows DATA FILES)
 
     @property
     def needs_data(self) -> bool:
@@ -50,7 +65,6 @@ class LayoutSpec:
         }
 
 
-# The final bullet slide uses the narrower closing card, so both text layouts use its budget.
 _TEXT_BUDGET = dict(min_bullets=3, max_bullets=5, max_words_per_bullet=16, max_bullet_chars=72, max_slide_chars=415)
 
 LAYOUTS: Tuple[LayoutSpec, ...] = (
@@ -58,13 +72,28 @@ LAYOUTS: Tuple[LayoutSpec, ...] = (
     LayoutSpec("bullet_points", aliases=("bullets", "bullet_point", "bullet"), **_TEXT_BUDGET),
     LayoutSpec(
         "two_columns",
-        aliases=("two_column", "two_cols", "comparison"),
+        aliases=("two_column", "two_cols"),
         min_bullets=2,
         max_bullets=4,
         max_words_per_bullet=14,
         max_bullet_chars=75,
         max_slide_chars=600,
         columns=2,
+    ),
+    # OUT-02: two labelled sides with aligned points. Without both side titles it is a plain two_columns slide, so no
+    # right column is ever lost.
+    LayoutSpec(
+        "comparison",
+        aliases=("compare", "versus"),
+        min_bullets=2,
+        max_bullets=5,
+        max_words_per_bullet=14,
+        max_bullet_chars=75,
+        max_slide_chars=700,
+        columns=2,
+        max_side_title_chars=32,
+        required=("left_title", "right_title"),
+        fallback="two_columns",
     ),
     LayoutSpec(
         "chart", min_bullets=1, max_bullets=3, max_words_per_bullet=14,
@@ -75,13 +104,35 @@ LAYOUTS: Tuple[LayoutSpec, ...] = (
         "table", min_bullets=1, max_bullets=2, max_words_per_bullet=14,
         max_bullet_chars=80, max_slide_chars=230, required=("table",),
     ),
-    # The renderer gives this look to the last text slide; the model is never asked for it.
-    LayoutSpec("closing", aliases=("conclusion",), selectable=False, **_TEXT_BUDGET),
+    # OUT-04: 1 to 4 big figures. Every figure must come from a cited source or from a data fact computed by code.
+    LayoutSpec(
+        "stat_highlight",
+        aliases=("stat", "stats", "stat_highlights", "key_figures"),
+        max_slide_chars=450,
+        min_stats=1,
+        max_stats=4,
+        max_stat_value_chars=20,
+        max_stat_label_chars=48,
+        max_stat_note_chars=90,
+        required=("stats",),
+        optional_data=True,
+    ),
+    # OUT-03: the explicit last slide (it replaces the renderer's old guess that the last bullet slide is the conclusion).
+    # `bullets` are the takeaways; `next_steps` is the optional call to action. Each next step may use the same word
+    # and character limits as a takeaway.
+    LayoutSpec(
+        "conclusion",
+        aliases=("closing", "conclusions"),
+        min_bullets=2,
+        max_bullets=4,
+        max_words_per_bullet=16,
+        max_bullet_chars=85,
+        max_slide_chars=480,
+        max_next_steps=3,
+    ),
 )
 
-DEFAULT_LAYOUT = "bullet_points"  # the contract: an unknown layout is a bullet slide
-
-# The layouts the outline and the slide writer may choose (the renderer also knows 'closing').
+# The layouts the outline and the slide writer may choose (a layout with selectable=False is left to the renderer).
 SLIDE_LAYOUTS: Tuple[str, ...] = tuple(spec.name for spec in LAYOUTS if spec.selectable)
 DATA_LAYOUTS: Tuple[str, ...] = tuple(spec.name for spec in LAYOUTS if spec.needs_data)
 
@@ -97,6 +148,10 @@ def _build_lookup() -> Dict[str, LayoutSpec]:
 
 
 _LOOKUP = _build_lookup()
+
+for _spec in LAYOUTS:
+    if _spec.fallback not in _LOOKUP:
+        raise ValueError(f"layout '{_spec.name}' has the unknown fallback '{_spec.fallback}'")
 
 
 def normalise_name(raw: Optional[str]) -> str:

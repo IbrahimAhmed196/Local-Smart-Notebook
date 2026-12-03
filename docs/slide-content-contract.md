@@ -90,8 +90,8 @@ that cites a fact but quotes a number found in none of its cited sources gets a 
 - the bullet's `source_ids` hold real ids such as `s4-D4` (the slide number keeps them unique);
 - `citations` has one entry per cited fact: `source_id` `s4-D4`, `filename` the chart's source label, and **`text`** the fact itself (a new optional
   field of `Citation`; it is `null` for a document citation);
-- if the second call fails, the first bullets are kept and a warning says so. The facts are plain `DataFact(fact_id, text)` objects, ready for
-  OUT-04 (stat highlight) to reuse.
+- if the second call fails, the first bullets are kept and a warning says so. The facts are plain `DataFact(fact_id, text)` objects; a
+  `stat_highlight` slide reuses them for its figures (OUT-04).
 
 ## Layouts (the registry in `presentations/schemas/layouts.py`)
 *Week 6 presentation edits (ARC-06).* One registry (`LAYOUTS`) holds every layout's name, aliases, bullet limits, word limit and required
@@ -102,14 +102,42 @@ fields. The schema, the outline, the prompt, the slide agent and the renderer al
 |---|---|---|---|
 | `title` | `subtitle` | none | |
 | `bullet_points` | `bullets` | 3 to 5 | `bullets`, `bullet_point`, `bullet` |
-| `two_columns` | `bullets` = left column, `right_bullets` = right column | 2 to 4 per column | `two_column`, `two_cols`, `comparison` |
+| `two_columns` | `bullets` = left column, `right_bullets` = right column | 2 to 4 per column | `two_column`, `two_cols` |
+| `comparison` | `left_title` + `bullets`, `right_title` + `right_bullets` | 2 to 5 per side | `compare`, `versus` |
 | `chart` | `chart` (categories + series, already computed) and `bullets` | 1 to 3 | |
 | `table` | `table` (columns + rows, already read) and `bullets` | 1 to 3 | |
-| `closing` | `bullets` | 3 to 5 | `conclusion` |
+| `stat_highlight` | `stats` (1 to 4 figures) | none | `stat`, `stats`, `stat_highlights`, `key_figures` |
+| `conclusion` | `bullets` = takeaways, `next_steps` (optional) | 2 to 4 takeaways, 0 to 3 next steps | `closing`, `conclusions` |
 
-`closing` is a look the renderer gives to the last text slide; the outline and the model never choose it (`selectable=False`).
 Every bullet may have at most 18 words (also from the registry). Every slide also has `speaker_notes`, `citations` and `warnings`.
-The renderer treats an unknown layout, or a `chart` / `table` slide without its data, as `bullet_points`.
+The renderer treats an unknown layout as `bullet_points`. A layout whose `required` fields are empty is drawn as the layout's `fallback`:
+a `chart` / `table` slide without its data is a `bullet_points` slide, a `comparison` without both side titles is a `two_columns` slide (so
+no right column is ever lost), and a `stat_highlight` without figures is a `bullet_points` slide.
+
+### Comparison, conclusion and stat highlight
+*Week 6 presentation edits (OUT-02, OUT-03, OUT-04 and REN-02, REN-03, REN-04).* New optional fields of `SlideContentDraft` and `SlideContent`
+(a deck stored before them still loads): `left_title`, `right_title`, `next_steps` (a list of bullets) and `stats` (a list of `StatItem`).
+The outline item (`SlideOutlineItem`) also has optional `left_title` and `right_title`, which the slide writer uses when the model leaves
+its own out.
+
+- **`comparison`**: the model writes both side titles (at most 32 characters; a longer one is cut between words and a warning says so) and
+  the bullets of each side, which should be aligned and equal in number (different numbers give a warning). Without both titles the slide
+  becomes `two_columns` (warning). The renderer draws two cards, each with its title, and a "VS" badge ("مقابل" in Arabic) between them.
+- **`conclusion`**: `bullets` are 2 to 4 takeaways and `next_steps` are up to 3 optional next steps / a call to action. It replaces the
+  renderer-only `closing`, which stays as an alias. The renderer no longer guesses that the last bullet slide is a conclusion: only a slide
+  whose layout is `conclusion` gets the takeaway cards and the "Next steps" panel. A conclusion restates the deck, so a takeaway without a
+  citation is not warned about (an invalid source id still is).
+- **`stat_highlight`**: `stats` holds 1 to 4 `StatItem(value, label, note, source_ids)`. The model never calculates a number. The value
+  (at most 20 characters, for example `632,000` or `12.5%`) is copied from a source, and the agent **drops any figure** that has no number,
+  cites no shown source, or whose number is not in a source it cites (the check is on the numbers, so `12%` matches "12 percent" and
+  Arabic digits and separators are read as numbers). When no figure survives, the slide becomes `bullet_points` with a warning.
+  The sources can be document chunks (`S1`) or **data facts** (`D1`): a stat slide may fill `chart` or `table` to name a spreadsheet (that
+  data is used only to compute the facts and is not drawn), and the slide is then written a second time from the DATA FACTS exactly as
+  for a chart slide (DAT-06). The finished slide has `chart` and `table` empty, and its `citations` hold the facts with their `text`.
+  The renderer draws one card per figure with the number as large as fits its card (a number is never wrapped), its label and its note.
+
+Text fit for these three layouts uses `_fit_size` and `_fit_number_size` in `pptx/helpers.py`, which estimate the wrapped height from an
+average glyph width. REN-05 (measured text fit for every layout) can replace those two functions without touching the layouts.
 
 **To add a layout:** add one `LayoutSpec` in `presentations/schemas/layouts.py`, one rule in `LAYOUT_RULES` (`presentations/prompts/slide_content.py`) and one
 render function in `presentations/pptx/layouts/`. `tests/presentations/test_layouts.py` fails if the rule or the renderer is missing. The tests and sample files that change with a new public layout are listed in the step-by-step guide, `docs/presentation-architecture.md`.

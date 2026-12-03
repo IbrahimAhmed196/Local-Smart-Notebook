@@ -15,19 +15,6 @@ def _render_bullets(prs, p, th, rtl, number):
         _para(tf, i == 0, text, size, th.text, th.font_body, rtl, bullet=True, space_after=14)
 
 
-@register_renderer("closing")
-def _render_closing(prs, p, th, rtl, number):
-    s = p.slide
-    slide = _content_slide(prs, p, th, rtl, number)
-    texts = [b.text for b in s.bullets]
-    _rect(slide, MARGIN, BODY_TOP, SLIDE_W - 2 * MARGIN, BODY_H, th.card, rtl)
-    _rect(slide, MARGIN, BODY_TOP, 0.12, BODY_H, th.accent2, rtl)
-    _, tf = _textbox(slide, MARGIN + 0.5, BODY_TOP + 0.3, SLIDE_W - 2 * MARGIN - 0.9, BODY_H - 0.6, rtl)
-    size = _bullet_size(texts, base=26)
-    for i, text in enumerate(texts):
-        _para(tf, i == 0, text, size, th.text, th.font_body, rtl, bullet=True, space_after=16)
-
-
 @register_renderer("two_columns")
 def _render_two_columns(prs, p, th, rtl, number):
     s = p.slide

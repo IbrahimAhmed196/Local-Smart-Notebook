@@ -8,7 +8,9 @@ def detect_rtl(deck: PresentationContent) -> bool:
     text = " ".join(
         [deck.presentation_title]
         + [s.title for s in deck.slides]
-        + [b.text for s in deck.slides for b in s.bullets + s.right_bullets]
+        + [b.text for s in deck.slides for b in s.bullets + s.right_bullets + s.next_steps]
+        + [t for s in deck.slides for t in (s.left_title, s.right_title) if t]  # OUT-02
+        + [t for s in deck.slides for stat in s.stats for t in (stat.label, stat.note) if t]  # OUT-04
     )
     rtl = len(re.findall(r"[\u0590-\u08ff]", text))
     latin = len(re.findall(r"[A-Za-z]", text))

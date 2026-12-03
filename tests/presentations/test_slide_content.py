@@ -316,7 +316,7 @@ def test_the_deck_is_written_one_slide_at_a_time_in_slide_order_with_only_that_s
     outline = mock_outline()
     outline.slides.reverse()
 
-    marks = {number: f"UNIQUE-TEXT-FOR-SLIDE-{number}" for number in range(1, 6)}
+    marks = {number: f"UNIQUE-TEXT-FOR-SLIDE-{number}" for number in range(1, 9)}
 
     def chunks_for(slide):
         return [
@@ -328,7 +328,7 @@ def test_the_deck_is_written_one_slide_at_a_time_in_slide_order_with_only_that_s
             )
         ]
 
-    client = scripted_llm(*(draft(("x", ["S1"])) for _ in range(5)))
+    client = scripted_llm(*(draft(("x", ["S1"])) for _ in range(8)))
     progress = []
 
     deck = generate_presentation_content(
@@ -339,10 +339,10 @@ def test_the_deck_is_written_one_slide_at_a_time_in_slide_order_with_only_that_s
         on_progress=lambda done, total: progress.append((done, total)),
     )
 
-    assert [slide_number_of(call["prompt"]) for call in client.calls] == [1, 2, 3, 4, 5]
+    assert [slide_number_of(call["prompt"]) for call in client.calls] == [1, 2, 3, 4, 5, 6, 7, 8]
 
-    assert [slide.slide_number for slide in deck.slides] == [1, 2, 3, 4, 5]
-    assert progress == [(1, 5), (2, 5), (3, 5), (4, 5), (5, 5)]
+    assert [slide.slide_number for slide in deck.slides] == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert progress == [(n, 8) for n in range(1, 9)]
 
     for call in client.calls:
         number = slide_number_of(call["prompt"])
@@ -364,6 +364,9 @@ def test_one_failed_slide_does_not_lose_the_deck(scripted_llm):
         RuntimeError("bad json"),  # Slide 3
         draft(("x", ["S1"])),  # Slide 4
         draft(("x", ["S1"])),  # Slide 5
+        draft(("x", ["S1"])),  # Slide 6
+        draft(("x", ["S1"])),  # Slide 7
+        draft(("x", ["S1"])),  # Slide 8
     )
 
     deck = generate_presentation_content(
@@ -372,16 +375,16 @@ def test_one_failed_slide_does_not_lose_the_deck(scripted_llm):
         client=client,
     )
 
-    assert len(deck.slides) == 5
+    assert len(deck.slides) == 8
 
     # Exactly one call per slide, with no unexpected citation retries.
-    assert [slide_number_of(call["prompt"]) for call in client.calls] == [1, 2, 3, 4, 5]
+    assert [slide_number_of(call["prompt"]) for call in client.calls] == [1, 2, 3, 4, 5, 6, 7, 8]
 
     assert any("bad json" in warning for warning in deck.slides[2].warnings)
     assert any("placeholder slide" in warning for warning in deck.slides[2].warnings)
 
     # The other slides must survive without model-call failures.
-    for index in (0, 1, 3, 4):
+    for index in (0, 1, 3, 4, 5, 6, 7):
         assert all("model call failed" not in warning for warning in deck.slides[index].warnings)
 
 

@@ -110,7 +110,9 @@ in advance and are not passed before then.
 
 **Layouts** (`schemas/layouts.py`): `LAYOUTS` holds, per layout, its name, aliases, bullet limits, word limit, columns and the fields it
 `required`. The schema, the outline prompt, the slide prompt, the slide writer and the renderer all read it. `selectable=False` marks a
-look the renderer gives to a slide that the model never chooses (`closing`). A layout whose `required` contains `chart` or `table` is a
+look the renderer gives to a slide that the model never chooses (no layout uses it today; `closing` used to be one and is now an alias of
+`conclusion`). `fallback` is the layout drawn when a `required` field is empty (`comparison` falls back to `two_columns`, the others to
+`bullet_points`). A layout whose `required` contains `chart` or `table` is a
 data layout (`DATA_LAYOUTS`) automatically. A layout without a renderer fails when the app starts
 (`RuntimeError: Renderer mismatch: missing={...}`, from `validate_renderers()`), and `tests/presentations/test_layouts.py` fails if a
 selectable layout has no prompt rule.
@@ -133,12 +135,12 @@ part of the job: they keep the sample files and the pinned numbers honest.
 
 Say the new layout is `key_point` (one or two short sentences, shown large). First decide which kind it is:
 
-- **Renderer-only** (`selectable=False`, like `closing`): the model never picks it. Do steps 1 and 3 only.
+- **Renderer-only** (`selectable=False`): the model never picks it. Do steps 1 and 3 only.
 - **Public** (the model may choose it): do everything.
 
 Steps, in order:
 
-1. **Registry**: add one `LayoutSpec` to `LAYOUTS` in `presentations/schemas/layouts.py`, before `closing`:
+1. **Registry**: add one `LayoutSpec` to `LAYOUTS` in `presentations/schemas/layouts.py`, before `conclusion` (the last slide):
    `LayoutSpec("key_point", aliases=("takeaway",), min_bullets=1, max_bullets=2)`. `SLIDE_LAYOUTS` and `DATA_LAYOUTS` are derived;
    do not edit them. `required=(...)` lists the `SlideContent` fields that must be filled, otherwise the slide is drawn as a bullet
    slide; a layout built from a spreadsheet puts `"chart"` or `"table"` there.
@@ -155,16 +157,19 @@ Steps, in order:
    `tests/presentations/slide_samples.py` add a `SlideOutlineItem` to `mock_outline()` and a `SlideContentDraft` for the same slide
    number to `sample_drafts()`. Then regenerate the two JSON files from the repository root:
    `PYTHONPATH=.:backend python tests/presentations/slide_samples.py`, and commit them (`docs/samples/`).
-6. **Tests that count the sample slides**: the sample deck is 5 slides today, and a few tests pin that number. After step 5 run the
-   suite and raise each one: `content 0/5` in `test_presentation_runner.py`; in `test_slide_content.py` the scripted answers
-   (`range(5)` and the failed-slide sequence), the slide-number lists (`[1, 2, 3, 4, 5]` and the `(n, 5)` progress pairs), the `marks`
-   range and the `len(deck.slides) == 5` checks; in `test_pptx_tool.py` the number and count of the slide it appends. The failures
-   name the exact lines, and none of them needs more than a number changed.
+6. **Tests that count the sample slides**: the sample deck is 8 slides today (it was 5 before OUT-02/03/04), and a few tests pin that
+   number. After step 5 run the suite and raise each one: `content 0/8` in `test_presentation_runner.py`; in `test_slide_content.py` the
+   scripted answers (`range(8)` and the failed-slide sequence), the slide-number lists (`[1, ..., 8]` and the `(n, 8)` progress pairs),
+   the `marks` range and the `len(deck.slides) == 8` checks; in `test_pptx_tool.py` the slide it appends. Tests that need the table slide
+   look it up by layout, so they do not depend on its position. The failures name the exact lines, and none of them needs more than a
+   number changed.
 
 The model sees the new layout without any further change: the outline prompt and the JSON schema list `SLIDE_LAYOUTS`. A layout that
-needs a **new content field** (beyond `subtitle`, `bullets`, `right_bullets`, `chart`, `table`) is a bigger change: add the field to
-`SlideContentDraft` and `SlideContent` in `schemas/slide_content.py`, copy it in `_finish_slide` in `slide_content_agent.py`, and
-extend `docs/slide-content-contract.md`. Try to reuse an existing field first.
+needs a **new content field** (beyond `subtitle`, `bullets`, `right_bullets`, `chart`, `table`, `left_title`, `right_title`, `next_steps`,
+`stats`) is a bigger change: add the field to `SlideContentDraft` and `SlideContent` in `schemas/slide_content.py`, copy it in
+`_finish_slide` in `slide_content_agent.py` (and, if it carries `source_ids`, add it to `_cited`), and extend
+`docs/slide-content-contract.md`. Try to reuse an existing field first. `comparison`, `conclusion` and `stat_highlight` are worked
+examples of public layouts with extra fields.
 
 ### 8.2 Add a theme
 

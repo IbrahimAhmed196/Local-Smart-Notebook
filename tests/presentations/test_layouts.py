@@ -24,9 +24,11 @@ from tests.presentations.slide_samples import FakeClient, mock_chunks
 
 
 def test_the_registry_defines_the_layouts_the_rest_of_the_app_already_used():
-    assert SLIDE_LAYOUTS == ("title", "bullet_points", "two_columns", "chart", "table")
+    assert SLIDE_LAYOUTS == (
+        "title", "bullet_points", "two_columns", "comparison", "chart", "table", "stat_highlight", "conclusion",
+    )
     assert DATA_LAYOUTS == ("chart", "table")
-    assert [spec.name for spec in LAYOUTS] == [*SLIDE_LAYOUTS, "closing"]  # 'closing' is renderer-only
+    assert [spec.name for spec in LAYOUTS] == list(SLIDE_LAYOUTS)  # OUT-02/03/04: every layout is selectable now
 
 
 def test_a_name_or_alias_used_twice_is_refused(monkeypatch):
@@ -48,8 +50,10 @@ def test_a_name_or_alias_used_twice_is_refused(monkeypatch):
         ("Bullets", "bullet_points"),
         ("two column", "two_columns"),
         ("TWO-COLUMNS", "two_columns"),
-        ("comparison", "two_columns"),
-        ("Conclusion", "closing"),
+        ("comparison", "comparison"),
+        ("Conclusion", "conclusion"),
+        ("closing", "conclusion"),
+        ("Key Figures", "stat_highlight"),
         ("chart", "chart"),
     ],
 )
@@ -62,9 +66,10 @@ def test_an_unknown_name_finds_nothing(raw):
     assert find_layout(raw) is None
 
 
-def test_selectable_only_hides_the_renderer_only_layout():
-    assert find_layout("closing").name == "closing"
-    assert find_layout("closing", selectable_only=True) is None
+def test_selectable_only_hides_a_layout_that_only_the_renderer_may_choose(monkeypatch):
+    hidden = dataclasses.replace(get_layout("conclusion"), selectable=False)
+    monkeypatch.setattr(layouts, "_LOOKUP", {**layouts._LOOKUP, "conclusion": hidden})
+    assert find_layout("conclusion").name == "conclusion"
     assert find_layout("conclusion", selectable_only=True) is None
     assert find_layout("bullets", selectable_only=True).name == "bullet_points"
 
@@ -97,7 +102,7 @@ def test_every_selectable_layout_has_a_prompt_rule_and_every_rule_belongs_to_a_l
 # ---------------------------------------------------------------- the copies can no longer disagree
 
 
-@pytest.mark.parametrize("raw", ["bullets", "bullet_point", "two_column", "two_cols", "comparison", "Two Columns"])
+@pytest.mark.parametrize("raw", ["bullets", "bullet_point", "two_column", "two_cols", "Two Columns", "conclusion", "closing"])
 def test_the_agent_and_the_renderer_resolve_every_alias_the_same_way(raw):
     in_agent, warnings = _normalise_layout(raw)
     slide = SlideContent(slide_number=2, title="T", layout_type=raw)
@@ -108,15 +113,17 @@ def test_the_agent_and_the_renderer_resolve_every_alias_the_same_way(raw):
     assert in_renderer == in_agent
 
 
-def test_comparison_used_to_work_only_in_the_renderer_and_now_works_in_the_agent_too():
-    assert _normalise_layout("comparison") == ("two_columns", [])
+@pytest.mark.parametrize("raw, expected", [("comparison", "comparison"), ("stats", "stat_highlight")])
+def test_a_layout_with_required_fields_is_resolved_by_the_agent_and_falls_back_in_the_renderer(raw, expected):
+    assert _normalise_layout(raw) == (expected, [])
+    # the slide has no side titles and no figures, so the renderer uses the layout's own fallback
+    slide = SlideContent(slide_number=2, title="T", layout_type=raw)
+    assert planning._layout_of(slide) == get_layout(expected).fallback
 
 
-def test_conclusion_is_a_renderer_look_so_the_agent_still_treats_it_as_unknown():
-    layout, warnings = _normalise_layout("conclusion")
-    assert layout == "bullet_points" and "Unknown layout 'conclusion'" in warnings[0]
-    slide = SlideContent(slide_number=9, title="Wrap up", layout_type="conclusion")
-    assert planning._layout_of(slide) == "closing"
+def test_a_conclusion_is_a_layout_of_its_own_and_is_no_longer_guessed_from_the_last_slide():
+    assert _normalise_layout("conclusion") == ("conclusion", [])
+    assert planning._layout_of(SlideContent(slide_number=9, title="Wrap up", layout_type="conclusion")) == "conclusion"
 
 
 @pytest.mark.parametrize("name", ["chart", "table"])
@@ -153,9 +160,18 @@ def test_the_prompt_asks_for_the_numbers_the_registry_holds(name):
     if spec.max_bullets:
         assert f"at most {spec.max_words_per_bullet} words and {spec.max_bullet_chars} characters" in prompt
         assert f"{spec.min_bullets} to {spec.max_bullets} " in prompt
+    elif spec.max_stats:
+        assert f"{spec.min_stats} to {spec.max_stats} big figures" in prompt
+        assert f"value within {spec.max_stat_value_chars} characters" in prompt
+        assert f"label within {spec.max_stat_label_chars}" in prompt
     else:
         assert f"at most {spec.max_subtitle_chars} characters in the subtitle" in prompt
-    assert "{min}" not in prompt and "{max}" not in prompt  # every placeholder was filled
+    if spec.max_side_title_chars:
+        assert f"side title within {spec.max_side_title_chars} characters" in prompt
+    if spec.max_next_steps:
+        assert f"up to {spec.max_next_steps} concrete next steps" in prompt
+    for placeholder in ("{min}", "{max}", "{min_stats}", "{max_stats}", "{max_next_steps}", "{data_route}"):
+        assert placeholder not in prompt  # every placeholder was filled
 
 
 @pytest.mark.parametrize(
@@ -164,9 +180,11 @@ def test_the_prompt_asks_for_the_numbers_the_registry_holds(name):
         ("title", (0, 0, 0, 0, 180, 80, 100)),
         ("bullet_points", (3, 5, 16, 72, 415, 68, 0)),
         ("two_columns", (2, 4, 14, 75, 600, 68, 0)),
+        ("comparison", (2, 5, 14, 75, 700, 68, 0)),
         ("chart", (1, 3, 14, 85, 320, 68, 0)),
         ("table", (1, 2, 14, 80, 230, 68, 0)),
-        ("closing", (3, 5, 16, 72, 415, 68, 0)),
+        ("stat_highlight", (0, 0, 0, 0, 450, 68, 0)),
+        ("conclusion", (2, 4, 16, 85, 480, 68, 0)),
     ],
 )
 def test_readability_budget_by_layout(name, budget):

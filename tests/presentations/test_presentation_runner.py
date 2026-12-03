@@ -43,7 +43,7 @@ def worker_sessions(db, monkeypatch):
         ("prepare", "starting"),
         ("read_context", "reading documents"),
         ("outline", "outline"),
-        ("write_slides", "content 0/5"),
+        ("write_slides", "content 0/8"),
         ("render", "rendering"),
     ],
 )

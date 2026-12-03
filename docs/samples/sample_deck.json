@@ -12,6 +12,10 @@
       "speaker_notes": "Welcome everyone. Today we review how sales performed across our regions in 2025.",
       "chart": null,
       "table": null,
+      "left_title": null,
+      "right_title": null,
+      "next_steps": [],
+      "stats": [],
       "citations": [],
       "warnings": []
     },
@@ -44,6 +48,10 @@
       "speaker_notes": "Revenue grew twelve percent. Laptops were the main driver, and the north region led.",
       "chart": null,
       "table": null,
+      "left_title": null,
+      "right_title": null,
+      "next_steps": [],
+      "stats": [],
       "citations": [
         {
           "source_id": "doc2-s2-a",
@@ -91,6 +99,10 @@
       "speaker_notes": "On the left, what worked. On the right, where we fell short and why.",
       "chart": null,
       "table": null,
+      "left_title": null,
+      "right_title": null,
+      "next_steps": [],
+      "stats": [],
       "citations": [
         {
           "source_id": "doc2-s3-a",
@@ -159,6 +171,10 @@
         "source": "sample_sales.csv"
       },
       "table": null,
+      "left_title": null,
+      "right_title": null,
+      "next_steps": [],
+      "stats": [],
       "citations": [
         {
           "source_id": "s4-D4",
@@ -247,6 +263,10 @@
           "integer"
         ]
       },
+      "left_title": null,
+      "right_title": null,
+      "next_steps": [],
+      "stats": [],
       "citations": [
         {
           "source_id": "s5-D2",
@@ -261,6 +281,190 @@
           "filename": "sample_sales.csv",
           "page": null,
           "text": "Highest Revenue in the rows shown: North with 120,000."
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "slide_number": 6,
+      "title": "Laptops versus Phones",
+      "layout_type": "comparison",
+      "subtitle": null,
+      "bullets": [
+        {
+          "text": "Revenue grew 12 percent, led by laptops",
+          "source_ids": [
+            "doc2-s6-a"
+          ]
+        },
+        {
+          "text": "The north region buys the most",
+          "source_ids": [
+            "doc2-s6-a"
+          ]
+        }
+      ],
+      "right_bullets": [
+        {
+          "text": "West phone sales missed the target",
+          "source_ids": [
+            "doc2-s6-b"
+          ]
+        },
+        {
+          "text": "Supply delays caused the shortfall",
+          "source_ids": [
+            "doc2-s6-b"
+          ]
+        }
+      ],
+      "speaker_notes": "Laptops carried the year. Phones were held back by supply delays in the west.",
+      "chart": null,
+      "table": null,
+      "left_title": "Laptops",
+      "right_title": "Phones",
+      "next_steps": [],
+      "stats": [],
+      "citations": [
+        {
+          "source_id": "doc2-s6-a",
+          "document_id": 2,
+          "filename": "sales_report.pdf",
+          "page": 6,
+          "text": null
+        },
+        {
+          "source_id": "doc2-s6-b",
+          "document_id": 2,
+          "filename": "sales_report.pdf",
+          "page": 7,
+          "text": null
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "slide_number": 7,
+      "title": "The Year in Numbers",
+      "layout_type": "stat_highlight",
+      "subtitle": null,
+      "bullets": [],
+      "right_bullets": [],
+      "speaker_notes": "Three numbers sum up the year.",
+      "chart": null,
+      "table": null,
+      "left_title": null,
+      "right_title": null,
+      "next_steps": [],
+      "stats": [
+        {
+          "value": "632,000",
+          "label": "Total revenue",
+          "note": "All regions together",
+          "source_ids": [
+            "s7-D2"
+          ]
+        },
+        {
+          "value": "200,000",
+          "label": "Revenue of the top region",
+          "note": "North",
+          "source_ids": [
+            "s7-D4"
+          ]
+        },
+        {
+          "value": "12%",
+          "label": "Revenue growth in 2025",
+          "note": "Led by laptops",
+          "source_ids": [
+            "doc2-s7-a"
+          ]
+        }
+      ],
+      "citations": [
+        {
+          "source_id": "s7-D2",
+          "document_id": 1,
+          "filename": "sample_sales.csv",
+          "page": null,
+          "text": "Total Revenue across the 4 categories shown: 632,000."
+        },
+        {
+          "source_id": "s7-D4",
+          "document_id": 1,
+          "filename": "sample_sales.csv",
+          "page": null,
+          "text": "Highest Revenue: North with 200,000 (31.6% of the total)."
+        },
+        {
+          "source_id": "doc2-s7-a",
+          "document_id": 2,
+          "filename": "sales_report.pdf",
+          "page": 7,
+          "text": null
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "slide_number": 8,
+      "title": "Conclusion",
+      "layout_type": "conclusion",
+      "subtitle": null,
+      "bullets": [
+        {
+          "text": "Revenue grew 12 percent, led by laptops",
+          "source_ids": [
+            "doc2-s8-a"
+          ]
+        },
+        {
+          "text": "The north region is the strongest market",
+          "source_ids": [
+            "doc2-s8-a"
+          ]
+        },
+        {
+          "text": "West phone sales need attention",
+          "source_ids": [
+            "doc2-s8-b"
+          ]
+        }
+      ],
+      "right_bullets": [],
+      "speaker_notes": "To close: growth is real, the north leads, and the west needs a supply fix.",
+      "chart": null,
+      "table": null,
+      "left_title": null,
+      "right_title": null,
+      "next_steps": [
+        {
+          "text": "Fix the supply delays in the west",
+          "source_ids": [
+            "doc2-s8-b"
+          ]
+        },
+        {
+          "text": "Extend the laptop offers to the other regions",
+          "source_ids": []
+        }
+      ],
+      "stats": [],
+      "citations": [
+        {
+          "source_id": "doc2-s8-a",
+          "document_id": 2,
+          "filename": "sales_report.pdf",
+          "page": 8,
+          "text": null
+        },
+        {
+          "source_id": "doc2-s8-b",
+          "document_id": 2,
+          "filename": "sales_report.pdf",
+          "page": 9,
+          "text": null
         }
       ],
       "warnings": []

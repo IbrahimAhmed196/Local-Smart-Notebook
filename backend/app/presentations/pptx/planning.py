@@ -12,22 +12,30 @@ class Planned:
     """One slide as it will be drawn: the content, the layout actually used, the footer."""
 
     slide: SlideContent
-    kind: str  # title | bullet_points | two_columns | chart | table | closing | sources
+    kind: str  # a layout name (title, bullet_points, two_columns, comparison, chart, table, stat_highlight, conclusion) | sources
     footer: str = ""
+    lang: str = "en"  # the few words a layout adds itself ("Next steps", "VS") come from LABELS[lang]
+
+
+def _filled(value) -> bool:
+    """A required field counts as missing when it is None, an empty list or a blank string."""
+    return bool(value.strip()) if isinstance(value, str) else bool(value)
 
 
 def _layout_of(slide: SlideContent) -> str:
     spec = find_layout(slide.layout_type)
     if spec is None:
         return DEFAULT_LAYOUT  # the contract: an unknown layout is a bullet slide
-    if any(getattr(slide, field) is None for field in spec.required):
-        return DEFAULT_LAYOUT  # e.g. a chart slide without its chart data
+    if not all(_filled(getattr(slide, field)) for field in spec.required):
+        return spec.fallback  # e.g. a chart slide without its chart data, a comparison without its side titles
     return spec.name
 
 
 def plan_slides(deck: PresentationContent, include_sources_slide: bool = True, lang: str = "en") -> list[Planned]:
-    """Decide the slides to draw: make sure there is a title slide, give the last text
-    slide the 'closing' look, split long tables, and add a Sources slide at the end."""
+    """Decide the slides to draw: make sure there is a title slide, split long tables, and add a Sources slide at the end.
+
+    REN-03: the conclusion look is no longer guessed from the position of the last bullet slide; a slide has it only when
+    its layout is 'conclusion' (OUT-03)."""
     slides = sorted(deck.slides, key=lambda s: s.slide_number)
     if not slides or _layout_of(slides[0]) != "title":
         slides.insert(
@@ -41,10 +49,8 @@ def plan_slides(deck: PresentationContent, include_sources_slide: bool = True, l
         )
 
     planned: list[Planned] = []
-    for index, s in enumerate(slides):
+    for s in slides:
         layout = _layout_of(s)
-        if layout == "bullet_points" and index == len(slides) - 1 and index > 0:
-            layout = "closing"  # the last text slide is the conclusion
         if layout == "table" and len(s.table.rows) > MAX_TABLE_ROWS_PER_SLIDE:
             rows = s.table.rows
             for i in range(0, len(rows), MAX_TABLE_ROWS_PER_SLIDE):
@@ -58,9 +64,9 @@ def plan_slides(deck: PresentationContent, include_sources_slide: bool = True, l
                         "speaker_notes": s.speaker_notes if i == 0 else "",
                     }
                 )
-                planned.append(Planned(piece, "table", _footer_text(piece, lang)))
+                planned.append(Planned(piece, "table", _footer_text(piece, lang), lang))
         else:
-            planned.append(Planned(s, layout, _footer_text(s, lang)))
+            planned.append(Planned(s, layout, _footer_text(s, lang), lang))
 
     lines = _sources_lines(slides, lang)
     for slide in slides:
@@ -76,5 +82,5 @@ def plan_slides(deck: PresentationContent, include_sources_slide: bool = True, l
             layout_type="bullet_points",
             bullets=[{"text": line, "source_ids": []} for line in lines],
         )
-        planned.append(Planned(sources, "sources"))
+        planned.append(Planned(sources, "sources", lang=lang))
     return planned

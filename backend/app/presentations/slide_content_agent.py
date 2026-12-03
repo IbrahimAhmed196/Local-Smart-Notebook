@@ -32,11 +32,13 @@ from app.presentations.prompts.slide_content import build_slide_prompt
 from app.presentations.schemas.layouts import DATA_LAYOUTS, DEFAULT_LAYOUT, find_layout, get_layout
 from app.presentations.schemas.slide_content import (
     Bullet,
+    ChartData,
     Citation,
     PresentationContent,
     SlideContent,
     SlideContentDraft,
     SourceChunk,
+    StatItem,
 )
 from app.presentations.schemas.outline import PresentationOutlineResponse, SlideOutlineItem
 
@@ -115,6 +117,8 @@ def generate_slide_content(
         if not catalog:
             warnings.append(f"No spreadsheet is available for a {layout} slide, so bullet_points was used.")
             layout = DEFAULT_LAYOUT
+    elif get_layout(layout).optional_data:  # OUT-04: a stat_highlight slide may also take its figures from a spreadsheet
+        catalog = describe_sources(data_files)  # empty is fine: the figures then come from the documents
 
     shown = _prepare_sources(chunks)
 
@@ -153,7 +157,7 @@ def generate_slide_content(
                 return _fallback_slide(item, layout, warnings, str(exc))
             break
 
-        invalid = find_invalid_source_ids(draft.bullets + draft.right_bullets, shown.keys())
+        invalid = find_invalid_source_ids(_cited(draft), shown.keys())
         if not invalid:
             break
         feedback = _correction(invalid, list(shown.keys()))
@@ -161,7 +165,8 @@ def generate_slide_content(
     # Week 6 presentation edits (DAT-06): the model chose the chart / table without seeing it. Now that Python can
     # build it, compute the facts and let the model write the bullets again from them (a second, short model call).
     facts: List[DataFact] = []
-    if layout in DATA_LAYOUTS and settings.presentation_slide_data_facts:
+    uses_data = layout in DATA_LAYOUTS or get_layout(layout).optional_data
+    if uses_data and settings.presentation_slide_data_facts:
         facts = _data_facts(layout, draft, data_files)
         if facts:
             raise_if_cancelled(cancel_event)
@@ -180,12 +185,13 @@ def generate_slide_content(
                 warnings.append(f"The data facts could not be used ({exc}); the first bullets were kept.")
                 facts = []
             else:  # only the words change: the chart / table choice and the layout stay as they were
-                draft = draft.model_copy(
-                    update={
-                        "bullets": again.bullets or draft.bullets,
-                        "speaker_notes": again.speaker_notes or draft.speaker_notes,
-                    }
-                )
+                update = {
+                    "bullets": again.bullets or draft.bullets,
+                    "speaker_notes": again.speaker_notes or draft.speaker_notes,
+                }
+                if layout == "stat_highlight":  # OUT-04: the figures are what this second answer is for
+                    update["stats"] = again.stats or draft.stats
+                draft = draft.model_copy(update=update)
 
     return _finish_slide(item, layout, draft, shown, data_files, warnings, facts)
 
@@ -201,14 +207,29 @@ def _finish_slide(
 ) -> SlideContent:
     warnings = list(warnings)
     valid_ids = list(shown.keys()) + [fact.fact_id for fact in facts]  # DAT-06: a bullet may cite D1, D2 ...
-    invalid = find_invalid_source_ids(draft.bullets + draft.right_bullets, valid_ids)
+    invalid = find_invalid_source_ids(_cited(draft), valid_ids)
     if invalid:
         warnings.append("Removed source ids that were not supplied for this slide: " + ", ".join(invalid))
-    limit = get_layout(layout).max_bullets
-    bullets = _clean_bullets(strip_invalid_source_ids(draft.bullets, valid_ids), limit)
-    right_bullets = _clean_bullets(strip_invalid_source_ids(draft.right_bullets, valid_ids), limit)
-    if get_layout(layout).columns < 2:
+
+    # OUT-02: a comparison needs the name of both sides; without them it is a plain two-column slide.
+    left_title = right_title = None
+    if layout == "comparison":
+        left_title, right_title = _side_titles(item, draft, get_layout(layout), warnings)
+        if not (left_title and right_title):
+            warnings.append("The comparison has no title for both sides, so two_columns was used.")
+            layout = get_layout(layout).fallback
+            left_title = right_title = None
+
+    spec = get_layout(layout)
+    bullets = _clean_bullets(strip_invalid_source_ids(draft.bullets, valid_ids), spec.max_bullets)
+    right_bullets = _clean_bullets(strip_invalid_source_ids(draft.right_bullets, valid_ids), spec.max_bullets)
+    if spec.columns < 2:
         right_bullets = []
+    elif layout == "comparison" and len(bullets) != len(right_bullets):
+        warnings.append(f"The two sides have different numbers of points ({len(bullets)} and {len(right_bullets)}).")
+    next_steps = _clean_bullets(strip_invalid_source_ids(draft.next_steps, valid_ids), spec.max_next_steps)  # OUT-03
+    facts_by_id = {fact.fact_id: fact for fact in facts}
+    stats = _clean_stats(draft.stats, spec, shown, facts_by_id, valid_ids, warnings) if layout == "stat_highlight" else []
 
     chart = table = None
     problem = None
@@ -232,31 +253,39 @@ def _finish_slide(
                 warnings.extend(_issue_text(issue) for issue in result.warnings)
             else:
                 problem = f"Table dropped: {_issue_text(result.errors[0])}"
+    elif layout == "stat_highlight":
+        if (draft.chart or draft.table) and not facts and settings.presentation_slide_data_facts:
+            warnings.append("The spreadsheet data named for the figures could not be used, so no data fact was available.")
+        if not stats:  # OUT-04: no figure is backed by a source, so there is no stat slide
+            problem = "No figure of the stat slide could be traced to a source."
     if problem:
         warnings.append(problem)
         layout = DEFAULT_LAYOUT
         facts = []  # no chart or table, so there is nothing for a fact to describe ...
+        facts_by_id = {}
+        stats = []
+        next_steps = []
         bullets = strip_invalid_source_ids(bullets, shown.keys())  # ... and no bullet may cite one
         right_bullets = strip_invalid_source_ids(right_bullets, shown.keys())
         if not bullets:
             bullets = [Bullet(text=item.purpose)]
-    if shown:
+    # A conclusion restates the deck, so a missing citation there is not worth a warning on every deck.
+    if shown and layout != "conclusion":
         uncited = sum(1 for b in bullets + right_bullets if not b.source_ids)
         if uncited:
             warnings.append(f"{uncited} bullet(s) have no citation.")
 
-    facts_by_id = {fact.fact_id: fact for fact in facts}
     warnings.extend(_numbers_not_in_facts(bullets + right_bullets, shown, facts_by_id))
-    data = chart or table
+    origin = _data_origin(draft, data_files, chart, table, layout, facts)  # (source label, document_id) of the data
     citations = []
-    for alias in collect_source_ids(bullets + right_bullets):
+    for alias in collect_source_ids(bullets + right_bullets + next_steps + stats):
         if alias in facts_by_id:  # DAT-06: a data fact is cited like a source; its text travels with the citation
             fact = facts_by_id[alias]
             citations.append(
                 Citation(
                     source_id=_fact_real_id(item, fact),
-                    document_id=_data_document_id(draft, chart),
-                    filename=data.source,
+                    document_id=origin[1],
+                    filename=origin[0],
                     text=fact.text,
                 )
             )
@@ -282,9 +311,18 @@ def _finish_slide(
         speaker_notes=draft.speaker_notes.strip(),
         chart=chart,
         table=table,
+        left_title=left_title,
+        right_title=right_title,
+        next_steps=_real_ids(next_steps, real_ids),
+        stats=[stat.model_copy(update={"source_ids": [real_ids[a] for a in stat.source_ids]}) for stat in stats],
         citations=citations,
         warnings=[_tag(item, w) for w in warnings],
     )
+
+
+def _cited(draft: SlideContentDraft) -> list:
+    """Everything on a draft that carries source ids: bullets, next steps and stat figures."""
+    return [*draft.bullets, *draft.right_bullets, *draft.next_steps, *draft.stats]
 
 
 def _tag(item: SlideOutlineItem, message: str) -> str:
@@ -343,6 +381,12 @@ def _issue_text(issue: Issue) -> str:
 
 # Week 6 presentation edits (DAT-06): facts about the chart / table the model just chose.
 def _data_facts(layout: str, draft: SlideContentDraft, data_files: Sequence[DataSource]) -> List[DataFact]:
+    if layout == "stat_highlight":  # OUT-04: the data the model named for its figures (it is built, never drawn)
+        built = _stat_data(draft, data_files)
+        if built is None:
+            return []
+        data, spec = built
+        return compute_chart_facts(data, spec.aggregation) if isinstance(data, ChartData) else compute_table_facts(data)
     if layout == "chart" and draft.chart is not None:
         result = check_chart(draft.chart, data_files)
         return compute_chart_facts(result.data, draft.chart.aggregation) if result.ok else []
@@ -357,12 +401,102 @@ def _fact_real_id(item: SlideOutlineItem, fact: DataFact) -> str:
     return f"s{item.slide_number}-{fact.fact_id}"
 
 
-def _data_document_id(draft: SlideContentDraft, chart) -> int:
-    """The spreadsheet of the chart or table that was built (a model may fill both specs)."""
-    return (draft.chart if chart is not None else draft.table).document_id
+def _stat_data(draft: SlideContentDraft, data_files: Sequence[DataSource]):
+    """OUT-04: (built data, its spec) for the chart or table a stat_highlight slide named; None when absent or broken."""
+    if draft.chart is not None:
+        result = check_chart(draft.chart, data_files)
+        if result.ok:
+            return result.data, draft.chart
+    if draft.table is not None:
+        result = check_table(draft.table, data_files)
+        if result.ok:
+            return result.data, draft.table
+    return None
+
+
+def _data_origin(draft: SlideContentDraft, data_files, chart, table, layout: str, facts) -> Tuple[str, int]:
+    """(source label, document_id) of the spreadsheet data that the data facts describe.
+
+    It is the chart or table that was built (a model may fill both specs) or, for a stat slide, the data it named."""
+    if chart is not None:
+        return chart.source, draft.chart.document_id
+    if table is not None:
+        return table.source, draft.table.document_id
+    if layout == "stat_highlight" and facts:
+        built = _stat_data(draft, data_files)
+        if built is not None:
+            return built[0].source, built[1].document_id
+    return "", 0
+
+
+# Week 6 presentation edits (OUT-02): the name of each side of a comparison.
+def _side_titles(item: SlideOutlineItem, draft: SlideContentDraft, spec, warnings: List[str]) -> Tuple[str, str]:
+    titles = []
+    for written, planned in ((draft.left_title, item.left_title), (draft.right_title, item.right_title)):
+        title = (written or planned or "").strip()
+        short = _shorten(title, spec.max_side_title_chars)
+        if short != title:
+            warnings.append(f'The side title "{title}" is longer than {spec.max_side_title_chars} characters and was shortened.')
+        titles.append(short)
+    return titles[0], titles[1]
+
+
+def _shorten(text: str, limit: int) -> str:
+    """Cut at a word boundary (never in the middle of a word) and mark the cut."""
+    if limit <= 0 or len(text) <= limit:
+        return text
+    cut = text[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return (cut or text[: limit - 1]) + "\u2026"
+
+
+# Week 6 presentation edits (OUT-04): a stat figure survives only when its number can be found in a source it cites.
+def _clean_stats(
+    stats: Sequence[StatItem],
+    spec,
+    shown: Dict[str, SourceChunk],
+    facts_by_id: Dict[str, DataFact],
+    valid_ids: Sequence[str],
+    warnings: List[str],
+) -> List[StatItem]:
+    kept: List[StatItem] = []
+    for stat in stats:
+        value, label = stat.value.strip(), stat.label.strip()
+        name = f'"{value}"' if value else "(empty)"
+        ids = [a for a in dict.fromkeys(stat.source_ids) if a in valid_ids]
+        numbers = _numbers(value)
+        if not value or not label:
+            warnings.append(f"A figure without a {'value' if not value else 'label'} was dropped.")
+        elif not numbers:
+            warnings.append(f"The figure {name} was dropped: a big figure must contain a number.")
+        elif len(value) > spec.max_stat_value_chars:
+            warnings.append(f"The figure {name} was dropped: it is longer than {spec.max_stat_value_chars} characters.")
+        elif not ids:
+            warnings.append(f"The figure {name} was dropped: it cites no source.")
+        else:
+            allowed = set()
+            for alias in ids:
+                allowed |= _numbers(facts_by_id[alias].text if alias in facts_by_id else shown[alias].text)
+            if not numbers <= allowed:
+                warnings.append(f"The figure {name} was dropped: its number is not in the source it cites.")
+            else:
+                note = (stat.note or "").strip() or None
+                if len(label) > spec.max_stat_label_chars or (note and len(note) > spec.max_stat_note_chars):
+                    warnings.append(f"The label or note of the figure {name} was shortened.")
+                kept.append(
+                    StatItem(
+                        value=value,
+                        label=_shorten(label, spec.max_stat_label_chars),
+                        note=_shorten(note, spec.max_stat_note_chars) if note else None,
+                        source_ids=ids,
+                    )
+                )
+    if len(kept) > spec.max_stats:
+        warnings.append(f"Only the first {spec.max_stats} of {len(kept)} figures were kept.")
+    return kept[: spec.max_stats]
 
 
 def _numbers(text: str) -> set:
+    text = text.replace("\u066c", ",").replace("\u066b", ".")  # Arabic thousands and decimal separators
     return {round(float(found.replace(",", "")), 2) for found in re.findall(r"\d[\d,]*(?:\.\d+)?", text)}
 
 

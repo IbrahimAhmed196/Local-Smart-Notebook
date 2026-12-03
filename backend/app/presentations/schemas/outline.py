@@ -47,6 +47,17 @@ class SlideOutlineItem(BaseModel):
     )
     data_hint: Optional[DataHint] = None
     image_intent: Optional[ImageIntent] = None
+    # --- OUT-02: the two sides of a comparison slide, decided while planning (the slide writer may still refine them) ---
+    left_title: Optional[str] = Field(None, description="comparison only: name of the left side, for example Before")
+    right_title: Optional[str] = Field(None, description="comparison only: name of the right side, for example After")
+ 
+    @field_validator("left_title", "right_title", mode="before")
+    @classmethod
+    def _side_title(cls, value):
+        if value is None:
+            return None
+        text = str(value).strip()
+        return None if text.lower() in ("", "none", "null", "n/a", "-") else text
  
     @field_validator("layout_type", mode="before")
     @classmethod

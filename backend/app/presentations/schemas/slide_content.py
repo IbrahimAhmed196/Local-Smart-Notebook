@@ -55,6 +55,14 @@ def _no_sheet(value):
     return value
 
 
+def _blank_to_none(value):
+    """A model often writes "" or "none" for a field it leaves out."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return None if text.lower() in ("", "none", "null", "n/a", "-") else text
+
+
 def _as_int(value):
     if isinstance(value, str) and value.strip().lstrip("-").isdigit():
         return int(value.strip())
@@ -91,6 +99,40 @@ class Bullet(BaseModel):
         default_factory=list,
         description="Ids of the sources that support this bullet, taken only from the SOURCES list",
     )
+
+    @field_validator("source_ids", mode="before")
+    @classmethod
+    def _ids_as_list(cls, value):
+        return _as_list(value)
+
+
+class StatItem(BaseModel):
+    """One big figure of a stat_highlight slide (OUT-04).
+
+    The model never calculates: the value is copied from a source, or from a data fact that code computed. The slide
+    writer checks that every number in `value` appears in a cited source, and drops the figure when it does not."""
+
+    value: str = Field(..., description='The figure as written in its source, with its unit or % sign: "632,000", "12.5%"')
+    label: str = Field(..., description="What the figure measures, in a few words")
+    note: Optional[str] = Field(None, description="Optional short line of context under the label")
+    source_ids: List[str] = Field(
+        default_factory=list,
+        description="Ids of the sources (S1, S2 ...) or data facts (D1, D2 ...) that contain this figure",
+    )
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def _value_as_text(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("value must be a number written as text")
+        if isinstance(value, (int, float)):
+            value = f"{value:,}" if isinstance(value, int) else f"{value:g}"
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def _note(cls, value):
+        return _blank_to_none(value)
 
     @field_validator("source_ids", mode="before")
     @classmethod
@@ -199,13 +241,27 @@ class SlideContentDraft(BaseModel):
     """What the LLM returns for ONE slide (before the code validates it)."""
 
     subtitle: Optional[str] = Field(None, description="One line under the title (title layout)")
-    bullets: List[Bullet] = Field(default_factory=list, description="Main bullets (left column for two_columns)")
-    right_bullets: List[Bullet] = Field(default_factory=list, description="Right column (two_columns only)")
+    bullets: List[Bullet] = Field(
+        default_factory=list,
+        description="Main bullets (left column for two_columns and comparison, the takeaways for conclusion)",
+    )
+    right_bullets: List[Bullet] = Field(default_factory=list, description="Right column (two_columns and comparison only)")
     speaker_notes: str = Field("", description="2-4 sentences the presenter can say for this slide")
-    chart: Optional[ChartSpec] = Field(None, description="Only for the chart layout")
-    table: Optional[TableSpec] = Field(None, description="Only for the table layout")
+    chart: Optional[ChartSpec] = Field(
+        None, description="For the chart layout; a stat_highlight slide may name its data here (it is not drawn)"
+    )
+    table: Optional[TableSpec] = Field(
+        None, description="For the table layout; a stat_highlight slide may name its data here (it is not drawn)"
+    )
+    # --- OUT-02 / OUT-03 / OUT-04 ---
+    left_title: Optional[str] = Field(None, description="Title above the left side (comparison only)")
+    right_title: Optional[str] = Field(None, description="Title above the right side (comparison only)")
+    next_steps: List[Bullet] = Field(
+        default_factory=list, description="Optional next steps or call to action (conclusion only)"
+    )
+    stats: List[StatItem] = Field(default_factory=list, description="The big figures (stat_highlight only)")
 
-    @field_validator("bullets", "right_bullets", mode="before")
+    @field_validator("bullets", "right_bullets", "next_steps", mode="before")
     @classmethod
     def _plain_bullets(cls, value):
         if value is None:
@@ -213,6 +269,16 @@ class SlideContentDraft(BaseModel):
         if isinstance(value, str):
             value = [value]
         return [{"text": item} if isinstance(item, str) else item for item in value]
+
+    @field_validator("stats", mode="before")
+    @classmethod
+    def _no_stats(cls, value):
+        return [] if value in (None, "", "none", "null") else value
+
+    @field_validator("left_title", "right_title", mode="before")
+    @classmethod
+    def _side_title(cls, value):
+        return _blank_to_none(value)
 
     @field_validator("speaker_notes", mode="before")
     @classmethod
@@ -302,6 +368,11 @@ class SlideContent(BaseModel):
     speaker_notes: str = ""
     chart: Optional[ChartData] = None
     table: Optional[TableData] = None
+    # OUT-02 / OUT-03 / OUT-04: all optional, so a deck stored before them still loads.
+    left_title: Optional[str] = None  # comparison: title of the left side (bullets)
+    right_title: Optional[str] = None  # comparison: title of the right side (right_bullets)
+    next_steps: List[Bullet] = Field(default_factory=list)  # conclusion: the bullets are the takeaways
+    stats: List[StatItem] = Field(default_factory=list)  # stat_highlight: 1 to 4 figures
     citations: List[Citation] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list, description="Anything the code had to fix or drop")
 

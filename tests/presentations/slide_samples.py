@@ -9,7 +9,14 @@ from pathlib import Path
 from typing import Dict, List
 
 from app.presentations.data import DataSource
-from app.presentations.schemas.slide_content import Bullet, ChartSpec, SlideContentDraft, SourceChunk, TableSpec
+from app.presentations.schemas.slide_content import (
+    Bullet,
+    ChartSpec,
+    SlideContentDraft,
+    SourceChunk,
+    StatItem,
+    TableSpec,
+)
 from app.presentations.schemas.outline import PresentationOutlineResponse, SlideOutlineItem
 from tests.fake_llm import ScriptedLLMClient as FakeClient
 
@@ -45,6 +52,27 @@ def mock_outline() -> PresentationOutlineResponse:
             ),
             SlideOutlineItem(
                 slide_number=5, title="Sample of the Data", purpose="Show the underlying rows", layout_type="table"
+            ),
+            # Week 6 presentation edits (OUT-02 / OUT-03 / OUT-04): one slide for each new layout, the conclusion last.
+            SlideOutlineItem(
+                slide_number=6,
+                title="Laptops versus Phones",
+                purpose="Set the two product lines side by side",
+                layout_type="comparison",
+                left_title="Laptops",
+                right_title="Phones",
+            ),
+            SlideOutlineItem(
+                slide_number=7,
+                title="The Year in Numbers",
+                purpose="Show the three figures that matter most",
+                layout_type="stat_highlight",
+            ),
+            SlideOutlineItem(
+                slide_number=8,
+                title="Conclusion",
+                purpose="Leave the audience with the main messages",
+                layout_type="conclusion",
             ),
         ],
     )
@@ -128,6 +156,44 @@ def sample_drafts() -> Dict[int, SlideContentDraft]:
                 max_rows=5,
             ),
         ),
+        6: SlideContentDraft(
+            left_title="Laptops",
+            right_title="Phones",
+            bullets=[
+                Bullet(text="Revenue grew 12 percent, led by laptops", source_ids=["S1"]),
+                Bullet(text="The north region buys the most", source_ids=["S1"]),
+            ],
+            right_bullets=[
+                Bullet(text="West phone sales missed the target", source_ids=["S2"]),
+                Bullet(text="Supply delays caused the shortfall", source_ids=["S2"]),
+            ],
+            speaker_notes="Laptops carried the year. Phones were held back by supply delays in the west.",
+        ),
+        7: SlideContentDraft(
+            # The figures come from the report (S1) and, once the data facts are shown, from the spreadsheet (D...).
+            stats=[StatItem(value="12%", label="Revenue growth in 2025", source_ids=["S1"])],
+            speaker_notes="Three numbers sum up the year.",
+            chart=ChartSpec(
+                chart_type="bar",
+                title="Revenue by region",
+                document_id=SALES_DOCUMENT_ID,
+                x_column="Region",
+                y_columns=["Revenue"],
+                aggregation="sum",
+            ),
+        ),
+        8: SlideContentDraft(
+            bullets=[
+                Bullet(text="Revenue grew 12 percent, led by laptops", source_ids=["S1"]),
+                Bullet(text="The north region is the strongest market", source_ids=["S1"]),
+                Bullet(text="West phone sales need attention", source_ids=["S2"]),
+            ],
+            next_steps=[
+                Bullet(text="Fix the supply delays in the west", source_ids=["S2"]),
+                Bullet(text="Extend the laptop offers to the other regions"),
+            ],
+            speaker_notes="To close: growth is real, the north leads, and the west needs a supply fix.",
+        ),
     }
 
 
@@ -149,6 +215,14 @@ def sample_fact_drafts() -> Dict[int, SlideContentDraft]:
             ],
             speaker_notes="Here are the first rows of the sales data behind the previous chart.",
         ),
+        7: SlideContentDraft(  # OUT-04: the figures of a stat slide, taken from the facts of the spreadsheet it named
+            stats=[
+                StatItem(value="632,000", label="Total revenue", note="All regions together", source_ids=["D2"]),
+                StatItem(value="200,000", label="Revenue of the top region", note="North", source_ids=["D4"]),
+                StatItem(value="12%", label="Revenue growth in 2025", note="Led by laptops", source_ids=["S1"]),
+            ],
+            speaker_notes="Three numbers sum up the year.",
+        ),
     }
 
 
@@ -157,7 +231,7 @@ def sample_client() -> FakeClient:
     answers = []
     for number in sorted(drafts):
         answers.append(drafts[number])
-        if number in facts:  # a chart / table slide is written a second time, from its data facts (DAT-06)
+        if number in facts:  # a chart / table / stat slide is written a second time, from its data facts (DAT-06)
             answers.append(facts[number])
     return FakeClient.sequence(*answers)
 
