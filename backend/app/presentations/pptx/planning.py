@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.presentations.schemas.layouts import DEFAULT_LAYOUT, find_layout
 from app.presentations.schemas.slide_content import PresentationContent, SlideContent
@@ -15,6 +15,13 @@ class Planned:
     kind: str  # a layout name (title, bullet_points, two_columns, comparison, chart, table, stat_highlight, conclusion) | sources
     footer: str = ""
     lang: str = "en"  # the few words a layout adds itself ("Next steps", "VS") come from LABELS[lang]
+    # REN-05 / IMG-02: what the renderer had to do to make the slide work (text too long for its box, a missing image).
+    warnings: list[str] = field(default_factory=list)
+    image: object | None = None  # IMG-02: the slide's picture once it has been loaded (pptx/images.py LoadedImage)
+
+    def warn(self, message: str) -> None:
+        if message not in self.warnings:
+            self.warnings.append(message)
 
 
 def _filled(value) -> bool:

@@ -2,6 +2,7 @@ from typing import List, Literal, Optional
  
 from pydantic import BaseModel, Field, field_validator
  
+from app.presentations.schemas.images import ImageSpec
 from app.presentations.schemas.layouts import SLIDE_LAYOUTS, find_layout
  
  
@@ -17,13 +18,6 @@ class DataHint(BaseModel):
     rows: Optional[int] = Field(None, description="How many table rows")
     document_id: Optional[int] = Field(None, description="document_id of the spreadsheet from DATA FILES")
     sheet: Optional[str] = None
- 
- 
-class ImageIntent(BaseModel):
-    """Placeholder for IMG-01, which replaces it with the full ImageSpec."""
- 
-    wanted: bool = False
-    description: str = ""
  
  
 class SlideOutlineItem(BaseModel):
@@ -46,7 +40,8 @@ class SlideOutlineItem(BaseModel):
         description='Where the facts come from: fact ids ("doc2-f3"), a document ("doc2") or a page ("doc2:p5")',
     )
     data_hint: Optional[DataHint] = None
-    image_intent: Optional[ImageIntent] = None
+    # IMG-01: the picture this slide should carry. In an outline `prompt` is a short description of it (see ImageSpec).
+    image_intent: Optional[ImageSpec] = None
     # --- OUT-02: the two sides of a comparison slide, decided while planning (the slide writer may still refine them) ---
     left_title: Optional[str] = Field(None, description="comparison only: name of the left side, for example Before")
     right_title: Optional[str] = Field(None, description="comparison only: name of the right side, for example After")

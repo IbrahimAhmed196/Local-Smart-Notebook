@@ -5,13 +5,12 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 
 from ..constants import BODY_H, BODY_TOP, LABELS, MARGIN, SLIDE_W
 from ..frames import _content_slide
-from ..helpers import _fit_size, _para, _rect, _textbox
+from ..helpers import _fit, _para, _rect, _textbox
 from ..registry import register_renderer
 
 GAP = 0.4  # between the two cards
 HEADER_H = 0.75  # the title of a side
 PAD = 0.3
-BULLET_INDENT = 0.35  # what _para(bullet=True) reserves for the bullet character
 BADGE = 0.8  # diameter of the "VS" circle between the cards
 
 
@@ -29,10 +28,12 @@ def _render_comparison(prs, p, th, rtl, number):
     ]
     # Both sides use the smaller of the two sizes, so the aligned bullets look alike.
     size = min(
-        _fit_size(texts, text_w - BULLET_INDENT, list_h, base=22, minimum=12, space_after=12) for _, texts, _ in sides
+        _fit(p, f"The {name} bullets", texts, text_w, list_h, font=th.font_body, base=22, minimum=12, space_after=12, bullet=True)
+        for name, (_, texts, _) in zip(("left", "right"), sides)
     )
     title_size = min(
-        _fit_size([title], text_w, HEADER_H, base=26, minimum=16, space_after=0, bold=True) for title, _, _ in sides
+        _fit(p, f"The {name} title", [title], text_w, HEADER_H, font=th.font_heading, base=26, minimum=16, space_after=0, bold=True)
+        for name, (title, _, _) in zip(("left", "right"), sides)
     )
     for i, (title, texts, accent) in enumerate(sides):
         x = MARGIN + i * (col_w + GAP)

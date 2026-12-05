@@ -4,13 +4,12 @@ from pptx.enum.text import MSO_ANCHOR
 
 from ..constants import BODY_H, BODY_TOP, LABELS, MARGIN, SLIDE_W
 from ..frames import _content_slide
-from ..helpers import _fit_size, _para, _rect, _textbox
+from ..helpers import _fit, _para, _rect, _textbox
 from ..registry import register_renderer
 
 GAP = 0.2  # between two takeaway cards
 MAX_CARD_H = 2.0  # two takeaways must not become two huge blocks
 PANEL_GAP = 0.35
-BULLET_INDENT = 0.35
 
 
 @register_renderer("conclusion")
@@ -29,7 +28,11 @@ def _render_conclusion(prs, p, th, rtl, number):
 
     text_w, text_h = cards_w - 0.65, card_h - 0.2
     size = min(
-        (_fit_size([t], text_w, text_h, base=26, minimum=14, space_after=0) for t in takeaways), default=24
+        (
+            _fit(p, "A takeaway", [t], text_w, text_h, font=th.font_body, base=26, minimum=14, space_after=0)
+            for t in takeaways
+        ),
+        default=24,
     )  # one size for every card
     for i, text in enumerate(takeaways):
         y = top + i * (card_h + GAP)
@@ -47,7 +50,9 @@ def _render_conclusion(prs, p, th, rtl, number):
         _para(hf, True, LABELS[p.lang]["next_steps"], 20, th.title_text, th.font_heading, rtl, bold=True, space_after=0)
         _rect(slide, x + 0.3, top + 0.8, 0.9, 0.04, th.accent2, rtl)
         list_h = stack_h - 1.1
-        step_size = _fit_size(steps, w - 0.6 - BULLET_INDENT, list_h, base=20, minimum=12, space_after=10)
+        step_size = _fit(
+            p, "The next steps", steps, w - 0.6, list_h, font=th.font_body, base=20, minimum=12, space_after=10, bullet=True
+        )
         _, sf = _textbox(slide, x + 0.3, top + 1.0, w - 0.6, list_h, rtl)
         for i, text in enumerate(steps):
             _para(sf, i == 0, text, step_size, th.title_text, th.font_body, rtl, bullet=True, space_after=10)

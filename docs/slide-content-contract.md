@@ -136,8 +136,49 @@ its own out.
   for a chart slide (DAT-06). The finished slide has `chart` and `table` empty, and its `citations` hold the facts with their `text`.
   The renderer draws one card per figure with the number as large as fits its card (a number is never wrapped), its label and its note.
 
-Text fit for these three layouts uses `_fit_size` and `_fit_number_size` in `pptx/helpers.py`, which estimate the wrapped height from an
-average glyph width. REN-05 (measured text fit for every layout) can replace those two functions without touching the layouts.
+### Text fit (REN-05)
+python-pptx never shrinks text, so every layout measures its text and chooses the font size itself (`presentations/pptx/textfit.py`):
+each character has an advance width from `pptx/font_metrics.json` (made by `scripts/build_font_metrics.py` from Carlito, which has Calibri's
+metrics, and DejaVu fonts, which are wider than Georgia / Arial; nothing has to be installed). A paragraph is wrapped at spaces, the box is
+the shape minus the text-frame insets (0.1 in sides, 0.05 in top and bottom) and the bullet indent, and the size is the largest from the
+layout's base size down to its minimum at which every paragraph fits. The estimate is a little pessimistic on purpose (widths x 1.04; Arabic
+letters use a weighted average of their initial / medial / final forms). When even the minimum does not fit, the deck is still built and the
+renderer reports it: `build_pptx(..., warnings=[...])` receives `"Slide 4: The bullets does not fit its box even at 14 pt - shorten the text"`
+and the builder logs the same line. Minimum sizes: title 20 pt (title slide 24), bullets 14, comparison bullets 12, stat number 14, table
+10 (a table's rows are measured too, because a wrapping cell makes its row taller). The footer is one line: it shrinks to 9 pt, then is cut
+with an ellipsis.
+
+### Images (IMG-01, IMG-02)
+One schema, `ImageSpec` in `presentations/schemas/images.py`, is used by the outline (`SlideOutlineItem.image_intent`) and by a finished slide
+(`SlideContent.image`). Both default to none, so a deck or outline stored before images existed still loads; the old outline placeholder
+`{"wanted": true, "description": "..."}` is read as `mode: "generate"` with that description as the prompt.
+
+| field | meaning |
+|---|---|
+| `mode` | `none` (default), `generate`, `library` (an image already stored for the notebook), `upload` |
+| `prompt`, `negative_prompt` | for the image generator; in an outline, `prompt` is a short description of the picture that is wanted |
+| `asset_id` | the stored file (empty until it exists) |
+| `origin` | `generated`, `document_figure` or `user_upload`. `generate` implies `generated` and `upload` implies `user_upload`; a clash is a validation error |
+| `attribution`, `caption`, `alt_text` | credit line (a model, a photographer, `report.pdf, p.4`), the caption shown under the picture, and the text for screen readers |
+| `placement` | `right`, `left`, `top`, `full`, `background`; empty = the layout's default |
+
+The registry says which layouts can draw a picture (`LayoutSpec.image_placements`, `default_image_placement`): `title` (`right`, `left`,
+`background`; default `right`) and `bullet_points` (all five; default `right`). Every other layout ignores an image with a warning.
+
+The renderer (`pptx/images.py`) is given an `image_resolver(asset_id) -> Path | bytes | None` (`build_pptx(..., image_resolver=...)`;
+`FolderResolver(folder)` is a safe one that never leaves its folder). It does not generate, search or store images. It decodes the file
+completely (PNG, JPEG, GIF, BMP, TIFF and WebP are accepted; others are refused), straightens EXIF rotation, and embeds PNG or JPEG.
+A picture fills its box and is cropped to the box's shape, except a `document_figure`, which is shown whole. Right-to-left decks are
+mirrored like every other layout. Under the picture: the caption (at most two lines) and a provenance line chosen from `origin`:
+*AI-generated illustration* (always shown for a generated image, whatever its caption says, so it is never presented as evidence),
+*Figure from report.pdf, p.4*, *User image*, each with an Arabic version in `pptx/constants.py`. The alt text is `alt_text`, else the
+caption, else "Illustration for the slide '<title>'".
+
+If the picture cannot be used (no resolver, no `asset_id`, file missing, empty, too large, not an image, a path outside the folder) the
+slide is drawn without it, at full width, and the warning `"Slide 3: image 'x.png' was not found - the slide was drawn without its
+picture"` is reported like a text-fit warning. A placement the layout cannot draw falls back to its default (warning); `full` on a slide that
+has bullets becomes `right` (warning), so text is never hidden. Not done yet: nothing creates or stores images (IMG-03 to IMG-08), and
+`render_deck` passes no resolver until the asset store (IMG-06) exists, so a stored deck with an image is drawn without it and warns.
 
 **To add a layout:** add one `LayoutSpec` in `presentations/schemas/layouts.py`, one rule in `LAYOUT_RULES` (`presentations/prompts/slide_content.py`) and one
 render function in `presentations/pptx/layouts/`. `tests/presentations/test_layouts.py` fails if the rule or the renderer is missing. The tests and sample files that change with a new public layout are listed in the step-by-step guide, `docs/presentation-architecture.md`.

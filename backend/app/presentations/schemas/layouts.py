@@ -18,6 +18,8 @@ Data limits are read lazily from the spreadsheet validators' settings.
 from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
+from app.presentations.schemas.images import IMAGE_PLACEMENTS
+
 DEFAULT_LAYOUT = "bullet_points"  # the contract: an unknown layout is a bullet slide
 
 
@@ -45,6 +47,13 @@ class LayoutSpec:
     max_stat_label_chars: int = 0  # what the number measures
     max_stat_note_chars: int = 0  # optional one-line context under the label
     optional_data: bool = False  # may take its numbers from a spreadsheet (the slide writer then shows DATA FILES)
+    # --- IMG-01 / IMG-02: which picture placements the layout can draw (names from schemas/images.py) ---
+    image_placements: Tuple[str, ...] = ()  # () = the layout never shows a picture
+    default_image_placement: str = ""  # used when a slide's image has no placement of its own
+
+    @property
+    def supports_image(self) -> bool:
+        return bool(self.image_placements)
 
     @property
     def needs_data(self) -> bool:
@@ -68,8 +77,21 @@ class LayoutSpec:
 _TEXT_BUDGET = dict(min_bullets=3, max_bullets=5, max_words_per_bullet=16, max_bullet_chars=72, max_slide_chars=415)
 
 LAYOUTS: Tuple[LayoutSpec, ...] = (
-    LayoutSpec("title", max_slide_chars=180, max_title_chars=80, max_subtitle_chars=100),
-    LayoutSpec("bullet_points", aliases=("bullets", "bullet_point", "bullet"), **_TEXT_BUDGET),
+    LayoutSpec(
+        "title",
+        max_slide_chars=180,
+        max_title_chars=80,
+        max_subtitle_chars=100,
+        image_placements=("right", "left", "background"),
+        default_image_placement="right",
+    ),
+    LayoutSpec(
+        "bullet_points",
+        aliases=("bullets", "bullet_point", "bullet"),
+        image_placements=("right", "left", "top", "full", "background"),
+        default_image_placement="right",
+        **_TEXT_BUDGET,
+    ),
     LayoutSpec(
         "two_columns",
         aliases=("two_column", "two_cols"),
@@ -152,6 +174,10 @@ _LOOKUP = _build_lookup()
 for _spec in LAYOUTS:
     if _spec.fallback not in _LOOKUP:
         raise ValueError(f"layout '{_spec.name}' has the unknown fallback '{_spec.fallback}'")
+    if _spec.image_placements and _spec.default_image_placement not in _spec.image_placements:
+        raise ValueError(f"layout '{_spec.name}' has a default image placement it does not support")
+    if not set(_spec.image_placements) <= set(IMAGE_PLACEMENTS):
+        raise ValueError(f"layout '{_spec.name}' lists an unknown image placement")
 
 
 def normalise_name(raw: Optional[str]) -> str:

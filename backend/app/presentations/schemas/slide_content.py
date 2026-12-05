@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 # Week 6 presentation edits (ARC-06): the layouts live in presentations/schemas/layouts.py (one registry for the
 # schema, outline, prompt, agent and renderer). They are re-exported here so old imports keep working.
+from app.presentations.schemas.images import ImageSpec
 from app.presentations.schemas.layouts import DEFAULT_LAYOUT, SLIDE_LAYOUTS  # noqa: F401
 
 # A 7B model often gets small things wrong (a string where a list is expected, "average" for "mean").
@@ -373,6 +374,9 @@ class SlideContent(BaseModel):
     right_title: Optional[str] = None  # comparison: title of the right side (right_bullets)
     next_steps: List[Bullet] = Field(default_factory=list)  # conclusion: the bullets are the takeaways
     stats: List[StatItem] = Field(default_factory=list)  # stat_highlight: 1 to 4 figures
+    # IMG-01: the picture on this slide (a deck stored before images existed has none). Which layouts can draw it, and
+    # where, is decided by the layout registry; the renderer ignores it, with a warning, on any other layout.
+    image: Optional[ImageSpec] = None
     citations: List[Citation] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list, description="Anything the code had to fix or drop")
 
