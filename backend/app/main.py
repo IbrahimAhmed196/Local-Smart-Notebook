@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.infographic.router import router as infographic_router
-from app.api import analysis, artifacts, auth, chat, documents, projects, presentations
+from app.api import analysis, artifacts, auth, chat, documents, projects, presentations, query
 from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.logging import setup_logging
@@ -54,6 +54,7 @@ app.include_router(analysis.router, prefix=settings.api_prefix)
 app.include_router(projects.router, prefix=settings.api_prefix)
 app.include_router(documents.router, prefix=settings.api_prefix)
 app.include_router(chat.router, prefix=settings.api_prefix)
+app.include_router(query.router, prefix=settings.api_prefix)
 app.include_router(presentations.router, prefix=settings.api_prefix) 
 if settings.api_prefix:
     app.include_router(artifacts.router, prefix=settings.api_prefix)

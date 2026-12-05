@@ -106,6 +106,17 @@ def download_document(document: Document = Depends(get_owned_document)):
     )
 
 
+@router.post(
+    "/{document_id}/reindex",
+    response_model=DocumentOut,
+    summary="Chunk, embed and store document in ChromaDB",
+)
+def reindex_document(
+    document: Document = Depends(get_owned_document), db: Session = Depends(get_db)
+):
+    return service.reindex_document(db, document)
+
+
 @router.delete("/{document_id}", status_code=204, summary="Delete a document")
 def delete_document(
     document: Document = Depends(get_owned_document), db: Session = Depends(get_db)

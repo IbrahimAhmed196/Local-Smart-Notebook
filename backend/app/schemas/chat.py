@@ -1,7 +1,20 @@
-"""Pydantic schemas for conversations and messages (Task 4)."""
+"""Pydantic schemas for conversations and messages (Task 4 + RAG citations)."""
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class SourceCitation(BaseModel):
+    """Exact excerpt from an indexed file that the RAG answer was generated from."""
+
+    n: int
+    chunk_id: str | None = None
+    document_id: int | None = None
+    filename: str
+    page: int | None = None
+    section: str | None = None
+    score: float | None = None
+    text: str
 
 
 class ConversationCreate(BaseModel):
@@ -39,8 +52,15 @@ class ConversationResponse(BaseModel):
 
 
 class MessageCreate(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     content: str = Field(min_length=1, max_length=10000)
     feature: str | None = None
+    document_id: int | None = Field(
+        default=None,
+        validation_alias=AliasChoices("document_id", "file_id"),
+        description="Optional file/document ID to restrict RAG retrieval to a single file.",
+    )
 
     @field_validator("content")
     @classmethod
@@ -62,6 +82,12 @@ class MessageResponse(BaseModel):
     artifact_path: str | None = None
     artifact_type: str | None = None
     image_url: str | None = None
+    citations: list[SourceCitation] = Field(default_factory=list)
+
+    @field_validator("citations", mode="before")
+    @classmethod
+    def default_citations(cls, v):
+        return [] if v is None else v
 
     @model_validator(mode="after")
     def compute_image_url(self) -> "MessageResponse":
@@ -84,4 +110,7 @@ class AskResponse(BaseModel):
     user_message: MessageResponse
     assistant_message: MessageResponse | None = None
     error: str | None = None
-    sources: list[str] = Field(default_factory=list)  # files the answer was based on
+    sources: list[str] = Field(default_factory=list)            # filenames used
+    citations: list[SourceCitation] = Field(default_factory=list)  # exact passages from the file
+    found: bool = True
+    best_score: float = 0.0

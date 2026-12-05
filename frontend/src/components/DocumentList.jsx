@@ -5,17 +5,22 @@ const BADGE = {
   UPLOADED: 'bg-mauve-900 text-white border border-mauve-700',
   QUEUED: 'bg-mauve-800 text-white border border-mauve-400',
   PROCESSING: 'bg-mauve-500 text-white',
-  COMPLETED: 'bg-black text-black font-medium',
+  COMPLETED: 'bg-emerald-950 text-emerald-200 border border-emerald-500/60 font-medium',
   FAILED: 'bg-rose-950 text-rose-100 border border-rose-400',
+}
+
+const STATUS_LABEL = {
+  COMPLETED: 'INDEXED',
 }
 
 const fmtSize = (b) => (b < 1024 * 1024 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`)
 
-function DocItem({ d, onDownload, onDelete, onCheck, onSave, onInfographic }) {
+function DocItem({ d, selected, onSelectForChat, onReindex, onDownload, onDelete, onCheck, onSave, onInfographic }) {
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(d.filename)
   const [desc, setDesc] = useState(d.description || '')
   const [saving, setSaving] = useState(false)
+  const [reindexing, setReindexing] = useState(false)
 
   const save = async (e) => {
     e.preventDefault()
@@ -27,14 +32,26 @@ function DocItem({ d, onDownload, onDelete, onCheck, onSave, onInfographic }) {
     if (ok) setEditing(false)
   }
 
+  const handleReindex = async () => {
+    if (!onReindex || reindexing) return
+    setReindexing(true)
+    try {
+      await onReindex(d)
+    } finally {
+      setReindexing(false)
+    }
+  }
+
   return (
-    <li className="rounded-lg border border-mauve-800 bg-mauve-950 p-3 text-sm">
+    <li className={`rounded-lg border p-3 text-sm ${selected ? 'border-mauve-400 bg-mauve-900/40' : 'border-mauve-800 bg-mauve-950'}`}>
       <div className="flex items-start justify-between gap-2">
         <p className="font-medium break-all">{d.filename}</p>
-        <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${BADGE[d.status] || BADGE.UPLOADED}`}>{d.status}</span>
+        <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${BADGE[d.status] || BADGE.UPLOADED}`}>
+          {STATUS_LABEL[d.status] || d.status}
+        </span>
       </div>
       <p className="text-xs text-mauve-200 mt-0.5">
-        #{d.id} · {d.file_type.toUpperCase()} · {fmtSize(d.file_size)} · {new Date(d.uploaded_at).toLocaleString()}
+        File #{d.id} · {d.file_type.toUpperCase()} · {fmtSize(d.file_size)} · {new Date(d.uploaded_at).toLocaleString()}
       </p>
       {d.description && !editing && <p className="text-xs text-mauve-200 mt-1">{d.description}</p>}
       {d.error && <p className="text-xs text-rose-300 mt-1">{d.error}</p>}
@@ -50,6 +67,25 @@ function DocItem({ d, onDownload, onDelete, onCheck, onSave, onInfographic }) {
         </form>
       ) : (
         <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+          {onSelectForChat && (
+            <button
+              type="button"
+              onClick={() => onSelectForChat(d)}
+              className="font-semibold text-white hover:text-mauve-200"
+            >
+              {selected ? '✓ Active in chat' : 'Ask this file'}
+            </button>
+          )}
+          {onReindex && d.status !== 'COMPLETED' && (
+            <button
+              type="button"
+              disabled={reindexing}
+              onClick={handleReindex}
+              className="font-medium text-emerald-300 hover:text-white disabled:opacity-50"
+            >
+              {reindexing ? 'Indexing…' : 'Index in ChromaDB'}
+            </button>
+          )}
           <button onClick={() => onDownload(d)} className="text-mauve-100 hover:text-white">Download</button>
           {onInfographic && (
             <button
@@ -70,7 +106,23 @@ function DocItem({ d, onDownload, onDelete, onCheck, onSave, onInfographic }) {
   )
 }
 
-export default function DocumentList({ docs, total, loading, error, filters, onFilters, onRefresh, onDownload, onDelete, onCheck, onSave, onInfographic }) {
+export default function DocumentList({
+  docs,
+  total,
+  loading,
+  error,
+  filters,
+  onFilters,
+  selectedDocId,
+  onSelectForChat,
+  onReindex,
+  onRefresh,
+  onDownload,
+  onDelete,
+  onCheck,
+  onSave,
+  onInfographic,
+}) {
   const [search, setSearch] = useState(filters.search || '')
 
   return (
@@ -107,13 +159,23 @@ export default function DocumentList({ docs, total, loading, error, filters, onF
       )}
       <ul className="space-y-2">
         {(docs || []).map((d) => (
-          <DocItem key={`${d.id}-${d.filename}-${d.description}-${d.status}`} d={d}
-            onDownload={onDownload} onDelete={onDelete} onCheck={onCheck} onSave={onSave} onInfographic={onInfographic} />
+          <DocItem
+            key={`${d.id}-${d.filename}-${d.description}-${d.status}`}
+            d={d}
+            selected={selectedDocId === d.id}
+            onSelectForChat={onSelectForChat}
+            onReindex={onReindex}
+            onDownload={onDownload}
+            onDelete={onDelete}
+            onCheck={onCheck}
+            onSave={onSave}
+            onInfographic={onInfographic}
+          />
         ))}
       </ul>
       {docs && docs.length > 0 && (
         <p className="text-xs text-mauve-200 mt-3">
-          UPLOADED = stored on the backend. Ingestion/indexing is not implemented yet, so documents stay in this status.
+          INDEXED = chunked, embedded, and stored in ChromaDB. Select a file to restrict RAG retrieval to that file ID.
         </p>
       )}
     </div>

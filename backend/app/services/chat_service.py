@@ -1,18 +1,21 @@
 """Business logic for conversations and messages (Task 4) and the AI answer.
 
-`add_message` only stores a message. `ask` stores the user's message, asks the Ollama
-model (with the earlier messages of the chat and the text of the notebook's uploaded
-files) and stores the answer as a message with sender="assistant".
+With `settings.rag_enabled` (default True), `ask` retrieves the top-k (default 3)
+chunks from ChromaDB filtered by `user_id` and `file_id` (and `notebook_id`),
+generates a grounded answer from those chunks (or returns
+"I couldn't find this in your documents." when no related chunks exist), and
+saves the answer together with the exact source passages (`citations`).
 """
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.database.models import Conversation, Message, Notebook, User
+from app.core.exceptions import NotFoundError
+from app.database.models import Conversation, Document, Message, Notebook, User
 from app.llm.ollama_client import LlmChatError, OllamaChatClient
 from app.services import document_context
 
@@ -107,6 +110,7 @@ def add_message(
     feature: str = "chat",
     artifact_path: str | None = None,
     artifact_type: str | None = None,
+    citations: list[dict] | None = None,
 ) -> Message:
     message = Message(
         conversation_id=conversation.id,
@@ -115,6 +119,7 @@ def add_message(
         feature=feature,
         artifact_path=artifact_path,
         artifact_type=artifact_type,
+        citations=citations,
     )
     db.add(message)
     db.commit()
@@ -129,7 +134,10 @@ class Exchange:
     user_message: Message
     assistant_message: Message | None = None
     error: str | None = None
-    sources: list[str] | None = None
+    sources: list[str] = field(default_factory=list)
+    citations: list[dict] = field(default_factory=list)
+    found: bool = True
+    best_score: float = 0.0
 
 
 def get_chat_client() -> OllamaChatClient:
@@ -177,17 +185,62 @@ def build_prompt(
     return messages, sources
 
 
+def _answer_with_rag(
+    db: Session,
+    conversation: Conversation,
+    question: str,
+    document_id: int | None,
+) -> tuple[str, list[str], list[dict], bool, float]:
+    """Retrieve top-k chunks by user_id + file_id and generate a grounded answer."""
+    from app.services import rag_service
+
+    user_id = conversation.notebook.user_id
+    notebook_id = conversation.notebook_id
+
+    rag_service.ensure_indexed(db, user_id, notebook_id, document_id)
+    result = rag_service.retrieve(
+        question,
+        user_id=user_id,
+        notebook_id=notebook_id,
+        document_id=document_id,
+    )
+    no_ev = rag_service.no_evidence_answer()
+    if not result.has_evidence:
+        return no_ev, [], [], False, result.best_score
+
+    prompt = rag_service.build_messages(result)
+    if prompt is None:
+        return no_ev, [], [], False, result.best_score
+
+    raw = get_chat_client().chat(
+        prompt,
+        temperature=settings.rag_temperature,
+        num_ctx=settings.chat_num_ctx,
+    )
+    answer = (raw or "").strip() or no_ev
+    found = answer != no_ev
+    cites = rag_service.citations(result) if found else []
+    sources = list(dict.fromkeys(c["filename"] for c in cites))
+    return answer, sources, cites, found, result.best_score
+
+
 def ask(
     db: Session,
     conversation: Conversation,
     content: str,
     feature: str = "chat",
+    document_id: int | None = None,
 ) -> Exchange:
     """Store the question, get the model's answer, store that too.
 
     The question is saved even if the model is down: the caller then gets `error` and no
     assistant message, and the user can simply ask again.
     """
+    if document_id is not None:
+        doc = db.get(Document, document_id)
+        if doc is None or doc.notebook_id != conversation.notebook_id:
+            raise NotFoundError("Document not found in this notebook.")
+
     user_message = add_message(db, conversation, content, USER_SENDER, feature=feature or "chat")
 
     if feature == "infographic":
@@ -239,12 +292,18 @@ def ask(
             return Exchange(user_message, error=f"Infographic generation failed: {exc}")
 
     try:
-        prompt, sources = build_prompt(db, conversation, content, user_message.id)
-        answer = get_chat_client().chat(
-            prompt,
-            temperature=settings.chat_temperature,
-            num_ctx=settings.chat_num_ctx,
-        )
+        if settings.rag_enabled:
+            answer, sources, cites, found, best_score = _answer_with_rag(
+                db, conversation, content, document_id
+            )
+        else:
+            prompt, sources = build_prompt(db, conversation, content, user_message.id)
+            answer = get_chat_client().chat(
+                prompt,
+                temperature=settings.chat_temperature,
+                num_ctx=settings.chat_num_ctx,
+            )
+            cites, found, best_score = [], True, 0.0
     except LlmChatError as exc:
         log.warning("Chat answer failed: %s", exc)
         return Exchange(user_message, error=str(exc))
@@ -252,5 +311,19 @@ def ask(
         log.exception("Unexpected error while answering a chat message")
         return Exchange(user_message, error="Something went wrong while preparing the answer.")
 
-    assistant_message = add_message(db, conversation, answer, ASSISTANT_SENDER, feature="chat")
-    return Exchange(user_message, assistant_message, sources=sources)
+    assistant_message = add_message(
+        db,
+        conversation,
+        answer,
+        ASSISTANT_SENDER,
+        feature=feature or "chat",
+        citations=cites or None,
+    )
+    return Exchange(
+        user_message,
+        assistant_message,
+        sources=sources,
+        citations=cites,
+        found=found,
+        best_score=best_score,
+    )

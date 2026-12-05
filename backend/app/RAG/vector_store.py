@@ -146,18 +146,18 @@ def delete_file(user_id, conversation_id, file_id):
     ]})
 
 
-def search(query_embedding, user_id, conversation_id, top_k=5, file_id=None):
-    conditions = [
-        {"user_id": str(user_id)},
-        {"conversation_id": str(conversation_id)},
-    ]
+def search(query_embedding, user_id, conversation_id=None, top_k=5, file_id=None):
+    conditions = [{"user_id": str(user_id)}]
+    if conversation_id is not None:
+        conditions.append({"conversation_id": str(conversation_id)})
     if file_id is not None:
         conditions.append({"file_id": str(file_id)})
 
+    where = conditions[0] if len(conditions) == 1 else {"$and": conditions}
     return collection.query(
         query_embeddings=[query_embedding.tolist()],
         n_results=top_k,
-        where={"$and": conditions},
+        where=where,
     )
 
 

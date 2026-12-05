@@ -13,9 +13,11 @@ from app.main import app
  
 @pytest.fixture(autouse=True)
 def isolated_storage(tmp_path, monkeypatch):
-    """Uploads go to a temp folder (never your real data/ folder); size limit = 1 MB."""
+    """Uploads go to a temp folder (never your real data/ folder); size limit = 1 MB.
+    Heavy Docling/Chroma RAG indexing is off by default for unit tests (RAG tests enable it)."""
     monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
     monkeypatch.setattr(settings, "max_upload_mb", 1)
+    monkeypatch.setattr(settings, "rag_enabled", False)
  
  
 @pytest.fixture(autouse=True)

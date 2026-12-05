@@ -38,6 +38,9 @@ OUTPUT_DIR = PROJECT_ROOT / "data" / "processed"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
+# PDF uses the tuned pipeline below; the others use Docling's defaults.
+SUPPORTED_SUFFIXES = {".pdf", ".docx", ".xlsx", ".csv", ".pptx", ".html", ".md"}
+
 
 # ==========================================
 # 2. DOCUMENT EXTRACTION
@@ -54,10 +57,20 @@ def extract_document(pdf_path):
     if not pdf_path.exists():
         raise FileNotFoundError(f"Document not found: {pdf_path}")
 
-    if pdf_path.suffix.lower() != ".pdf":
-        raise ValueError("Input file must be a PDF.")
+    suffix = pdf_path.suffix.lower()
+    if suffix not in SUPPORTED_SUFFIXES:
+        raise ValueError(
+            f"Unsupported file type '{suffix}'. Supported: {sorted(SUPPORTED_SUFFIXES)}"
+        )
 
     print("\nStarting document extraction...")
+
+    if suffix != ".pdf":
+        # DOCX / XLSX / CSV / PPTX / HTML / MD: Docling's default pipelines (no OCR needed)
+        result = DocumentConverter().convert(str(pdf_path))
+        print(f"Conversion status: {result.status}")
+        print("Document extracted successfully.")
+        return result.document
 
     # Configure PDF pipeline
     pipeline_options = PdfPipelineOptions()
@@ -1006,10 +1019,11 @@ def add_slide_context(doc, chunks, document_id):
     # Section of each page = the latest divider slide before it
     section_of_page = {}
     section = None
-    for page in range(1, max(doc.pages.keys()) + 1):
-        if page in dividers:
-            section = dividers[page]
-        section_of_page[page] = section
+    if doc.pages:
+        for page in range(1, max(doc.pages.keys()) + 1):
+            if page in dividers:
+                section = dividers[page]
+            section_of_page[page] = section
 
     # Footer texts seen anywhere in the document (e.g. the course name)
     all_footers = {

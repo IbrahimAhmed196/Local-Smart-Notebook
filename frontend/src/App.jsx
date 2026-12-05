@@ -38,6 +38,8 @@ export default function App() {
   const [notice, setNotice] = useState(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [uploadingName, setUploadingName] = useState('')
+  const [selectedDocId, setSelectedDocId] = useState(null)
 
   const notify = useCallback((type, text) => {
     setNotice({ type, text })
@@ -57,6 +59,7 @@ export default function App() {
     setNotebooks([])
     setActiveId(null)
     setDocs(null)
+    setSelectedDocId(null)
     setConversations([])
     setActiveConv(null)
     setMessages([])
@@ -95,6 +98,10 @@ export default function App() {
       const res = await api.listDocuments(activeId, filters)
       setDocs(res.items)
       setDocTotal(res.total)
+      setSelectedDocId((cur) => {
+        if (cur != null && res.items.some((d) => d.id === cur)) return cur
+        return res.items.length === 1 ? res.items[0].id : null
+      })
     } catch (err) {
       setDocsError(err.message)
     } finally {
@@ -110,6 +117,7 @@ export default function App() {
     setMessages([])
     setChatError('')
     setConversations([])
+    setSelectedDocId(null)
     if (activeId == null) return
     let cancelled = false
     ;(async () => {
@@ -274,8 +282,8 @@ export default function App() {
         return true
       }
 
-      // Normal chat or other features
-      const res = await api.askAi(conv.id, text, feature)
+      // Normal chat or other features -> RAG retrieval by user_id + selectedDocId (file_id)
+      const res = await api.askAi(conv.id, text, feature, selectedDocId)
       setMessages((m) => {
         return m
           .map((x) => {
@@ -293,6 +301,10 @@ export default function App() {
                   {
                     ...res.assistant_message,
                     sources: res.sources,
+                    citations:
+                      res.assistant_message.citations?.length
+                        ? res.assistant_message.citations
+                        : (res.citations || []),
                   },
                 ]
               : []
@@ -480,11 +492,32 @@ export default function App() {
     if (!window.confirm(`Delete "${d.filename}"?`)) return
     try {
       await api.deleteDocument(d.id)
-      notify('success', 'Document deleted.')
+      if (selectedDocId === d.id) setSelectedDocId(null)
+      notify('success', 'Document and its ChromaDB chunks deleted.')
       loadDocs()
     } catch (err) {
       notify('error', err.message)
     }
+  }
+
+  const reindexDoc = async (d) => {
+    try {
+      const fresh = await api.reindexDocument(d.id)
+      replaceDoc(fresh)
+      if (fresh.status === 'COMPLETED') {
+        setSelectedDocId(fresh.id)
+        notify('success', `Indexed "${fresh.filename}" in ChromaDB.`)
+      } else {
+        notify('error', fresh.error || `"${fresh.filename}" status: ${fresh.status}.`)
+      }
+    } catch (err) {
+      notify('error', err.message)
+    }
+  }
+
+  const selectDocForChat = (d) => {
+    setSelectedDocId(d.id)
+    notify('success', `Questions will now search "${d.filename}" (File #${d.id}).`)
   }
 
   const saveDoc = async (d, patch) => {
@@ -513,17 +546,30 @@ export default function App() {
     if (!active || uploading || !files.length) return
     setUploading(true)
     let ok = 0
+    let lastIndexedId = null
     for (const file of files) {
+      setUploadingName(file.name)
       try {
         const doc = await api.uploadDocument(active.id, file, '')
         ok++
-        notify('success', `Uploaded "${doc.filename}". Status: ${doc.status}.`)
+        lastIndexedId = doc.id
+        if (doc.status === 'COMPLETED') {
+          notify('success', `Uploaded & indexed "${doc.filename}" in ChromaDB (File #${doc.id}).`)
+        } else if (doc.status === 'FAILED') {
+          notify('error', `Uploaded "${doc.filename}", but indexing failed: ${doc.error || 'unknown error'}`)
+        } else {
+          notify('success', `Uploaded "${doc.filename}". Status: ${doc.status}.`)
+        }
       } catch (err) {
         notify('error', `${file.name}: ${err.message}`)
       }
     }
     setUploading(false)
-    if (ok) loadDocs()
+    setUploadingName('')
+    if (ok) {
+      await loadDocs()
+      if (lastIndexedId != null) setSelectedDocId(lastIndexedId)
+    }
   }
 
   const downloadDoc = async (d) => {
@@ -564,12 +610,14 @@ export default function App() {
         <div className="flex-1 min-h-0 flex">
           <ChatWindow notebook={active} conversation={activeConv} messages={messages}
             loading={msgLoading} error={chatError} sending={sending} onSend={send} onRefresh={reloadMessages}
-            onUpload={uploadFiles} uploading={uploading}
+            onUpload={uploadFiles} uploading={uploading} uploadingName={uploadingName}
             accept={types ? types.extensions.map((e) => `.${e}`).join(',') : undefined}
+            docs={docs} selectedDocId={selectedDocId} onSelectDoc={setSelectedDocId}
             docCount={docs ? docTotal : null}
             documents={active && (
               <DocumentList docs={docs} total={docTotal} loading={docsLoading} error={docsError}
                 filters={filters} onFilters={setFilters}
+                selectedDocId={selectedDocId} onSelectForChat={selectDocForChat} onReindex={reindexDoc}
                 onRefresh={loadDocs} onDownload={downloadDoc} onDelete={deleteDoc} onCheck={checkDoc} onSave={saveDoc}
                 onInfographic={generateDocInfographic} />
             )} />

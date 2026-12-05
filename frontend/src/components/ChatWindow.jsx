@@ -3,13 +3,31 @@ import ChatInput from './ChatInput.jsx'
 import MessageBubble from './MessageBubble.jsx'
 import { btnGhost, errorBox } from '../ui.js'
 
-// Messages are stored through the backend API (POST /conversations/{id}/messages).
-// There is no AI yet, so nothing replies: this view exists to verify the chat API.
-export default function ChatWindow({ notebook, conversation, messages, loading, error, sending, onSend, onRefresh, onUpload, uploading, accept, docCount, documents }) {
+export default function ChatWindow({
+  notebook,
+  conversation,
+  messages,
+  loading,
+  error,
+  sending,
+  onSend,
+  onRefresh,
+  onUpload,
+  uploading,
+  uploadingName,
+  accept,
+  docs,
+  selectedDocId,
+  onSelectDoc,
+  docCount,
+  documents,
+}) {
   const endRef = useRef(null)
   const [panelOpen, setPanelOpen] = useState(false)
   useEffect(() => { setPanelOpen(false) }, [notebook?.id])
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }) }, [messages, conversation?.id])
+
+  const selectedDoc = (docs || []).find((d) => d.id === selectedDocId) || null
 
   return (
     <section className="flex-1 min-w-0 flex flex-col">
@@ -37,9 +55,19 @@ export default function ChatWindow({ notebook, conversation, messages, loading, 
 
           {error && <p className={errorBox}>✕ {error}</p>}
 
+          {uploading && (
+            <div className="rounded-xl border border-mauve-600 bg-mauve-950 px-4 py-3 text-xs text-mauve-100 flex items-center gap-2.5">
+              <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-white border-t-transparent" />
+              <span>
+                Uploading, chunking &amp; embedding{' '}
+                <strong className="text-white">{uploadingName || 'document'}</strong> into ChromaDB…
+              </span>
+            </div>
+          )}
+
           {notebook && !conversation && (
             <p className="text-sm text-mauve-200 border border-dashed border-mauve-700 rounded-xl px-4 py-6 text-center">
-              Type a message below to start a new chat (it is created through the API), or pick a chat in the sidebar.
+              Upload a file with <strong>+</strong> (it is chunked, embedded, and saved in ChromaDB), then ask a question below.
             </p>
           )}
 
@@ -62,12 +90,43 @@ export default function ChatWindow({ notebook, conversation, messages, loading, 
             {documents}
           </div>
         )}
-        <div className="mx-auto max-w-2xl space-y-1.5">
+        <div className="mx-auto max-w-2xl space-y-2">
           <ChatInput disabled={!notebook} sending={sending} onSend={onSend}
             onUpload={onUpload} uploading={uploading} accept={accept}
-            placeholder={notebook ? 'Write a message… (Enter to send)' : 'Select a notebook first'} />
-          <div className="flex items-center justify-between gap-3">
-           
+            placeholder={
+              !notebook
+                ? 'Select a notebook first'
+                : selectedDoc
+                  ? `Ask a question about "${selectedDoc.filename}"… (Enter to send)`
+                  : 'Ask a question about your uploaded documents… (Enter to send)'
+            } />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {notebook && docs && docs.length > 0 ? (
+              <div className="flex min-w-0 items-center gap-2 text-xs text-mauve-200">
+                <label htmlFor="rag-file-select" className="shrink-0 text-mauve-300">
+                  Target file:
+                </label>
+                <select
+                  id="rag-file-select"
+                  value={selectedDocId ?? ''}
+                  onChange={(e) => onSelectDoc?.(e.target.value ? Number(e.target.value) : null)}
+                  disabled={sending}
+                  className="max-w-xs truncate rounded-md border border-mauve-700 bg-black px-2 py-1 text-xs text-white outline-none focus:border-mauve-300"
+                >
+                  <option value="">All files in notebook ({docs.length})</option>
+                  {docs.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.filename} (#{d.id} · {d.status === 'COMPLETED' ? 'Indexed' : d.status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <span className="text-xs text-mauve-300">
+                {notebook ? 'No files uploaded yet — click + to upload & index a file.' : ''}
+              </span>
+            )}
+
             {notebook && (
               <button type="button" onClick={() => setPanelOpen((o) => !o)} aria-expanded={panelOpen}
                 className="shrink-0 rounded-md border border-mauve-700 px-2 py-1 text-xs font-medium text-mauve-100 hover:border-mauve-300 hover:bg-mauve-800">

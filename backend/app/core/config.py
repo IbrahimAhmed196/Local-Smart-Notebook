@@ -16,7 +16,12 @@ class Settings(BaseSettings):
 
     # API
     api_prefix: str = ""
-    cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://localhost:3000")
+    cors_origins: tuple[str, ...] = (
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    )
 
     # Security
     secret_key: str = "dev-only-change-me"
@@ -74,6 +79,14 @@ class Settings(BaseSettings):
     chat_timeout_seconds: float = 180
     chat_history_messages: int = 12
     chat_context_chars: int = 6000
+
+    # RAG (backend/app/RAG): uploads are chunked + embedded into ChromaDB, chat answers
+    # come from the top-k retrieved chunks. Set RAG_ENABLED=false to use the old
+    # "whole document text in the prompt" chat instead.
+    rag_enabled: bool = Field(default=True, validation_alias=AliasChoices("RAG_ENABLED", "LSN_RAG_ENABLED"))
+    rag_index_inline: bool = Field(default=True, validation_alias=AliasChoices("RAG_INDEX_INLINE", "LSN_RAG_INDEX_INLINE"))
+    rag_top_k: int = Field(default=3, ge=1, le=10)
+    rag_temperature: float = Field(default=0.0, ge=0, le=2)
 
     # Presentation policy: passed explicitly by presentation callers
     presentation_model: str = Field(

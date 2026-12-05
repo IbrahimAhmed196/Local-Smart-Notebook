@@ -1,90 +1,119 @@
-Graduation Project Proposal: Local Smart Notebook - Privacy-First Local AI Knowledge &amp; Analytics Workspace
+## Campus Library Assistant
 
-## 1. Project Overview &amp; Abstract
+A Structured Test Document for Local Smart Notebook RAG
 
-Project Title: Local Smart Notebook: A Multi-Agent Local Knowledge &amp; Analytics Platform
+PDF edition | English | Fictional university library policy
 
-Target Domain: Local Generative AI, Retrieval-Augmented Generation (RAG), Autonomous AI Agents, Data Science Automation
+## 1. Project Overview
 
-## Abstract:
+Campus Library Assistant is a fictional information system designed to help university students find books, reserve study rooms, and understand library policies. This document is intentionally structured with headings, paragraphs, lists, tables, and cross-references so it can be used to test document parsing, chunking, embeddings, retrieval, reranking, and answer generation.
 
-Local Smart Notebook is an open-source, fully offline, privacy-first alternative to cloudbased research tools like Google NotebookLM. Designed to run completely on local consumer hardware without sending data to external cloud APIs, Local Smart Notebook enables users to ingest multi-format documents (PDFs, DOCX, CSV, XLSX, TXT), perform contextual multi-document Retrieval-Augmented Generation (RAG), synthesize research summaries, execute code-driven data analytics on Excel spreadsheets, and automatically compile findings into customizable PowerPoint presentations (.pptx), images, graphs, or excel sheets.
+The system serves three campus libraries: Main Library, Engineering Library, and Medical Library. The Main Library is the only branch that operates 24 hours during examination weeks. The other branches keep their regular schedules during examination weeks.
 
-## 2. Problem Statement &amp; Motivation
+## 2. Library Opening Hours
 
-Cloud-based AI workspaces like Google NotebookLM offer strong analytical capabilities, but they introduce critical limitations for sensitive domains:
+Regular opening hours are shown below. Times use the local campus time zone. A closing time of 20:00 means the library closes at eight o'clock in the evening.
 
-1. Data Privacy &amp; Compliance: Healthcare providers, legal teams, financial institutions, and government agencies cannot upload confidential contracts, medical records, or proprietary research to third-party cloud servers.
-2. API Costs &amp; Bandwidth Limitations: Heavy querying across thousands of pages of documentation incurs high token usage costs and requires constant high-speed internet.
-3. Lack of Native Data Processing: Existing tools focus primarily on textual Q&amp;A and lack native execution environments to compute complex formulaic operations, filter large dataset files (Excel/CSV), or export native presentation slides.
+| Branch              | Saturday-Wednesday   | Thursday    | Friday      |
+|---------------------|----------------------|-------------|-------------|
+| Main Library        | 08:00-22:00          | 08:00-20:00 | 10:00-18:00 |
+| Engineering Library | 09:00-19:00          | 09:00-17:00 | Closed      |
+| Medical Library     | 08:00-18:00          | 08:00-16:00 | 10:00-14:00 |
 
-Local Smart Notebook solves these issues by embedding open-source Large Language Models (LLMs), local vector embeddings, and sandboxed Python code execution environments entirely on the user's workstation.
+During the official examination period, the Main Library extends its service to 24 hours every day. This special schedule does not apply to the Engineering Library or the Medical Library. The library website displays emergency closures separately from regular opening hours.
 
-## 3. Core Features &amp; Technical Feasibility
+## 3. Membership and Borrowing Rules
 
-All requested features can be delivered strictly using Python and standard open-source libraries.
+All currently enrolled students may borrow up to five books at a time. Faculty members may borrow up to ten books. Visiting researchers may use reading rooms but cannot borrow books unless they receive a temporary borrowing permit from the Library Director.
 
-## Feature 1: Multi-Document Local RAG Engine
+| Member type           |   Maximum books | Standard loan period   | Renewals       |
+|-----------------------|-----------------|------------------------|----------------|
+| Undergraduate student |               5 | 14 days                | 2              |
+| Postgraduate student  |               5 | 21 days                | 2              |
+| Faculty member        |              10 | 30 days                | 3              |
+| Visiting researcher   |               0 | Reading room only      | Not applicable |
 
-- Capability: Ingests dozens of files simultaneously (PDF, DOCX, Markdown, Text, Code files).
+A renewal is allowed only if no other member has placed a reservation on the book. Renewals must be submitted before the current due date. A book that is overdue cannot be renewed online; the member must contact the circulation desk.
 
-## · Technical Strategy:
+- Students must present a valid university ID when borrowing a book.
+- Reference-only books cannot leave the library building.
 
-- o Parser: Unstructured, PyPDF, or pdfplumber for semantic text chunking.
-- o Local Embeddings: bge-m3 or nomic-embed-text-v1.5 running locally via HuggingFace sentence-transformers or Ollama.
-- o Vector Database: Qdrant (Embedded local mode) or ChromaDB stored on local disk.
-- o Hybrid Search: Dense vector search combined with BM25 sparse keyword retrieval (Reciprocal Rank Fusion - RRF) to maximize context retrieval accuracy.
+- Course-reserve books have a maximum loan period of three hours.
+- Fines are calculated per book, not per member account.
 
-## Feature 2: Automated Summarization &amp; Synthesis Engine
+## 4. Study Room Reservations
 
-- Capability: Generates executive summaries, thematic comparisons, study guides, and bulleted briefings across single or combined sources.
+Students can reserve group study rooms through the library portal. A reservation must be made at least 30 minutes before the requested start time and no more than seven days in advance. Each reservation lasts between 30 and 120 minutes.
 
-## · Technical Strategy:
+A group study room requires at least two students and can hold up to six students. The person who creates the reservation is the booking owner and is responsible for checking in. Check-in opens 10 minutes before the reservation and closes 15 minutes after its start time.
 
-- o Uses map-reduce or hierarchical chunk summarization chains managed by local LLMs (e.g., Llama 3.1 8B, Qwen 2.5 14B, or DeepSeek-R1-DistillQwen-14B).
-- o Enforces structured output formatting (JSON/Markdown schemas) to extract key takeaways, entities, and citations pointing directly to source page numbers.
+If the booking owner does not check in within the allowed period, the reservation is automatically cancelled and the room becomes available to other students. A student may hold only one future group-room reservation at a time.
 
-## Feature 3: Automated Presentation Generator (.pptx)
+## 5. Late Returns and Fines
 
-- Capability: Transforms summarized insights or document collections into fully editable PowerPoint (.pptx) decks.
+The standard overdue fine is 2 credits per book for each calendar day after the due date. The fine is capped at 40 credits per book. Friday and public holidays count as calendar days. A book returned on its due date has no overdue fine, even if it is returned after the library's normal closing time using the external return box.
 
-## · Technical Strategy:
+Example: A student returns a book three calendar days after its due date. The fine is 6 credits. If the book is returned 30 days late, the uncapped fine would be 60 credits, but the student pays the maximum of 40 credits.
 
-- o An AI agent decomposes the document context into slide outlines: Title, Subtitle, Bullet Points, and Speaker Notes in JSON format.
-- o A custom Python script powered by python-pptx ingests the JSON schema and builds formatted slides using standard templates (Title Slide, 2-Column Comparison, Stat Highlight, Conclusion).
+## 6. Digital Services and Support
 
-Document Context -&gt; Local Agent -&gt; Structured JSON -&gt; python-pptx -&gt; Downloadable .pptx
+The library portal provides catalogue search, account status, room reservations, and renewal requests. It does not support payment of fines. Fine payments must be made at the Finance Office or through the university payment gateway.
 
-## Feature 4: Spreadsheet Data Analysis Engine (Excel &amp; CSV)
+| Service           | Available online?    | Notes                                                 |
+|-------------------|----------------------|-------------------------------------------------------|
+| Catalogue search  | Yes                  | Search by title, author, ISBN, or subject.            |
+| Room reservation  | Yes                  | Available to currently enrolled students.             |
+| Book renewal      | Yes, with conditions | Unavailable for overdue or reserved books.            |
+| Fine payment      | No                   | Use the Finance Office or university payment gateway. |
+| Borrowing history | Yes                  | Visible only to the account owner.                    |
 
-- Capability: Cleans, filters, aggregates, visualizes, and performs statistical analysis on .xlsx / .csv files via natural language queries.
+For account or portal problems, contact library.support@example.edu. The support team responds Sunday through Thursday, 09:00-16:00. For urgent building-safety issues, contact Campus Security rather than the library support email.
 
-## · Technical Strategy:
+## 7. Frequently Asked Questions
 
-- o Code Interpreter Agent Pattern: Instead of having the LLM guess numeric calculations (which leads to math errors), an agent generates sandboxed Python pandas / openpyxl code.
-- o The local system executes the generated code on the local dataset and returns the resulting table summary or Matplotlib/Seaborn plot image back to the UI.
+- Q: Can an undergraduate student borrow seven books?
 
-## Feature 5: Multi-Agent Coordination (Local AI Agents)
+A: No. An undergraduate student may borrow a maximum of five books at a time.
 
-- Capability: Routes complex queries to specialized sub-agents (e.g., Research Agent, Coding/Data Agent, Slide Builder Agent).
+- Q: Can I renew a book if another student has reserved it?
 
-## · Technical Strategy:
+A: No. A reservation by another member prevents renewal.
 
-- o Built using LangGraph or CrewAI to manage stateful graph execution and tool calling with local models.
+- Q: Is the Engineering Library open on Friday?
 
-## 4. Recommended Technology Stack
+A: No. The Engineering Library is closed on Friday under its regular schedule.
 
-| Layer                     | Recommended Tool / Library          | Reason for Selection                                                                  |
-|---------------------------|-------------------------------------|---------------------------------------------------------------------------------------|
-| LLM Inference Server      | Ollama or vLLM                      | Lightweight, cross-platform, exposes an OpenAI-compatible API locally.                |
-| Local LLM Models          | Qwen 2.5 (7B/14B) or Llama 3.1 (8B) | Outstanding instruction- following, structured JSON generation, and function calling. |
-| Local Embedding Model     | BAAI/bge-m3 or nomic- embed-text    | State-of-the-art multilingual vector representations, 100% offline.                   |
-| Vector Database           | Qdrant (Local) or ChromaDB          | Native Python support, disk- persistent storage, fast vector indexing.                |
-| Orchestration & Agents    | LangGraph / LlamaIndex              | State machine management for agent execution loops, memory, and tool calls.           |
-| Data & Spreadsheet Engine | Pandas, OpenPyXL, DuckDB            | Fast array and relational data querying directly in memory.                           |
+- Q: Can I pay a fine through the library portal?
 
-| Layer                                                        | Recommended Tool / Library                                                          | Reason for Selection   |
-|--------------------------------------------------------------|-------------------------------------------------------------------------------------|------------------------|
-| python-pptx                                                  | Declarative generation of native, editable PowerPoint presentations.                | Slide Generation       |
-| FastAPI (Python)                                             | Async support, high performance, clean REST API endpoints for frontend interaction. | Backend API Framework  |
-| React.js + Tailwind CSS (or Streamlit for rapid prototyping) | Responsive, modern split-pane UI matching NotebookLM's workspace layout.            | Frontend UI Framework  |
+A: No. Fine payments are handled by the Finance Office or the university payment gateway.
+
+- Q: What happens if I miss my study-room check-in?
+
+A: If the booking owner does not check in within 15 minutes after the reservation starts, the reservation is cancelled automatically.
+
+## 8. Important Terms
+
+| Term                | Definition                                                                            |
+|---------------------|---------------------------------------------------------------------------------------|
+| Booking owner       | The student who creates a study-room reservation and must check in.                   |
+| Calendar day        | A day counted in the overdue-fine calculation, including Fridays and public holidays. |
+| Course-reserve book | A book temporarily restricted for course use, with a three-hour maximum loan.         |
+| Reference-only book | A book that must remain inside the library building.                                  |
+| Renewal             | An extension of a book loan, subject to reservation and due-date rules.               |
+
+Cross-reference: the room check-in cancellation rule is explained in Section 4. The fine cap and calendar-day definition are explained in Section 5. Borrowing limits and loan periods are listed in Section 3.
+
+## 9. Test Scenarios for RAG Evaluation
+
+Use the following scenarios to check whether a RAG system retrieves exact facts, combines information from multiple sections, respects conditions, and avoids unsupported assumptions.
+
+- Single-fact lookup: What is the undergraduate borrowing limit?
+- Multi-condition lookup: Can a postgraduate student renew an overdue book that has no reservation?
+- Cross-section reasoning: During examination weeks, which library is open 24 hours, and does that schedule apply to the Engineering Library?
+- Numeric reasoning: What fine is charged for a book returned 12 calendar days late?
+- Table retrieval: Compare the standard loan period for undergraduate and postgraduate students.
+- Negative question: Which online service is not supported by the library portal?
+- Source attribution: Identify the section that defines the study-room check-in window.
+- Out-of-scope question: What is the library's annual electricity consumption? The document does not provide this information.
+
+Expected behavior: answers should be grounded in the document, preserve numerical values and conditions, cite the relevant section or page when available, and explicitly say when the requested information is not present.

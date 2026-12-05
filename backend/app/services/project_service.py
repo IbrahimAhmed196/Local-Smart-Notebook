@@ -27,6 +27,7 @@ def update_notebook(db: Session, notebook: Notebook, data: NotebookCreate) -> No
 
 def delete_notebook(db: Session, notebook: Notebook) -> None:
     notebook_id = notebook.id  # read it before the row is gone
+    user_id = notebook.user_id
     project_repo.delete(db, notebook)  # database rows ...
-    document_service.purge_notebook_files(notebook_id)  # ... and the files on disk
+    document_service.purge_notebook_files(notebook_id, user_id)  # ... files on disk + vectors
     artifacts.purge_notebook_artifacts(notebook_id) 

@@ -1,6 +1,59 @@
-// One stored message. Messages come from the backend: sender "user" is the person; any other
-// sender (a future AI answer) would be shown on the left.
+// One stored message. Assistant messages grounded in RAG include `citations`:
+// the exact chunks/excerpts from the uploaded file(s) used to generate the answer.
+import { useState } from 'react'
 import { getBaseUrl } from '../services/api.js'
+
+function CitationCard({ citation }) {
+  const [expanded, setExpanded] = useState(false)
+  const text = (citation.text || '').trim()
+  const isLong = text.length > 320
+  const shown = expanded || !isLong ? text : `${text.slice(0, 320).trimEnd()}…`
+
+  return (
+    <div className="rounded-xl border border-mauve-700/80 bg-black/70 p-3 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 font-medium text-mauve-100">
+          <span className="inline-flex h-5 min-w-5 items-center justify-center rounded bg-mauve-700 px-1.5 text-[11px] font-bold text-white">
+            [{citation.n}]
+          </span>
+          <span className="text-white">{citation.filename}</span>
+          {citation.document_id != null && (
+            <span className="text-mauve-300">· File #{citation.document_id}</span>
+          )}
+          {citation.page != null && (
+            <span className="rounded bg-mauve-900 px-1.5 py-0.5 text-[11px] text-mauve-200">
+              p. {citation.page}
+            </span>
+          )}
+          {citation.section && (
+            <span className="text-mauve-300">· {citation.section}</span>
+          )}
+        </div>
+        {typeof citation.score === 'number' && (
+          <span className="shrink-0 rounded-full border border-mauve-700 px-2 py-0.5 text-[11px] text-mauve-200">
+            {Math.round(citation.score * 100)}% match
+          </span>
+        )}
+      </div>
+
+      {text && (
+        <blockquote className="mt-2 border-l-2 border-mauve-500 pl-2.5 whitespace-pre-wrap break-words text-mauve-100 leading-relaxed">
+          {shown}
+        </blockquote>
+      )}
+
+      {isLong && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="mt-1.5 text-[11px] font-medium text-mauve-300 hover:text-white"
+        >
+          {expanded ? 'Show less' : 'Show full excerpt'}
+        </button>
+      )}
+    </div>
+  )
+}
 
 export default function MessageBubble({ message }) {
   const mine = message.sender === 'user'
@@ -26,6 +79,8 @@ export default function MessageBubble({ message }) {
     ? featureNames[message.feature] || message.feature
     : null
 
+  const citations = Array.isArray(message.citations) ? message.citations : []
+
   return (
     <div className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
       <div
@@ -45,6 +100,20 @@ export default function MessageBubble({ message }) {
         <p className="whitespace-pre-wrap break-words">
           {message.content}
         </p>
+
+        {!mine && citations.length > 0 && (
+          <div className="mt-3 space-y-2 border-t border-mauve-800 pt-2.5">
+            <p className="text-xs font-semibold text-mauve-200">
+              Source excerpt{citations.length === 1 ? '' : 's'} from file ({citations.length}):
+            </p>
+            <div className="space-y-2">
+              {citations.map((c) => (
+                <CitationCard key={`${c.n}-${c.chunk_id || c.filename}`} citation={c} />
+              ))}
+            </div>
+          </div>
+        )}
+
         {imageUrl && (
           <div className="mt-3 space-y-2">
             <a

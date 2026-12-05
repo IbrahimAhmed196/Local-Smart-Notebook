@@ -72,7 +72,7 @@ def upload_document(
         file_storage.delete(relative)       # never leave an orphan file behind
         raise
 
-    pipeline.on_document_uploaded(doc)
+    pipeline.on_document_uploaded(db, doc)
     return doc
 
 
@@ -109,12 +109,29 @@ def update_document(
 
 def delete_document(db: Session, doc: Document) -> None:
     path = doc.file_path
+    user_id = doc.notebook.user_id  # read before the row is gone
     repo.delete(db, doc)
     file_storage.delete(path)
-    pipeline.on_document_deleted(doc)
+    pipeline.on_document_deleted(doc, user_id)
 
 
-def purge_notebook_files(notebook_id: int) -> None:
+def reindex_document(db: Session, doc: Document) -> Document:
+    """Queue the document for RAG indexing again (e.g. after a failure, or for files
+    uploaded before RAG was enabled)."""
+    if not settings.rag_enabled:
+        raise ConflictError("RAG indexing is disabled on this server (RAG_ENABLED=false).")
+    get_file_path(doc)  # 404 if the stored file is gone
+    pipeline.on_document_uploaded(db, doc)
+    return doc
+
+
+def purge_notebook_files(notebook_id: int, user_id: int | None = None) -> None:
     """Call this AFTER deleting a notebook. Your Notebook -> Document cascade
-    removes the DB rows; this removes the files on disk."""
+    removes the DB rows; this removes the files on disk (and the notebook's vectors)."""
     file_storage.delete_notebook_dir(notebook_id)
+    if settings.rag_enabled and user_id is not None:
+        from app.services import rag_service
+        try:
+            rag_service.remove_notebook(user_id, notebook_id)
+        except Exception:
+            log.exception("Could not remove the vectors of notebook %s", notebook_id)

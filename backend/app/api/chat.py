@@ -108,14 +108,21 @@ def ask_ai(
     conversation: Conversation = Depends(get_owned_conversation),
     db: Session = Depends(get_db),
 ):
-    """Save the user's message, ask the AI (using this chat's history and the notebook's
-    uploaded files) and save its answer. Returns both messages."""
+    """Save the user's message, answer from ChromaDB RAG chunks filtered by user_id
+    and optional file_id (`document_id`), and save the answer with source excerpts."""
     exchange = chat_service.ask(
-        db, conversation, data.content, feature=data.feature or "chat"
+        db,
+        conversation,
+        data.content,
+        feature=data.feature or "chat",
+        document_id=data.document_id,
     )
     return AskResponse(
         user_message=exchange.user_message,
         assistant_message=exchange.assistant_message,
         error=exchange.error,
         sources=exchange.sources or [],
+        citations=exchange.citations or [],
+        found=exchange.found,
+        best_score=exchange.best_score,
     )

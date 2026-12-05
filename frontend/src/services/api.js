@@ -156,6 +156,8 @@ export function uploadDocument(notebookId, file, description) {
 // Only send the fields you want to change. An explicit description (even null) clears/sets it.
 export const updateDocument = (id, patch) => request(`/documents/${id}`, { method: 'PATCH', json: patch })
 
+export const reindexDocument = (id) => request(`/documents/${id}/reindex`, { method: 'POST' })
+
 export const deleteDocument = (id) => request(`/documents/${id}`, { method: 'DELETE' })
 
 export async function getDocumentBlob(doc) {
@@ -189,13 +191,28 @@ export const listMessages = (id) => request(`/conversations/${id}/messages?limit
 export const sendMessage = (id, content, feature = 'chat') =>
   request(`/conversations/${id}/messages`, { method: 'POST', json: { content, feature } })
 
-// Stores the question AND asks the AI model (it sees this chat's history and the notebook's
-// uploaded files). Resolves to {user_message, assistant_message | null, error | null, sources: [filenames]}.
-// If the model is down, the question is still stored and `error` explains why.
-export const askAi = (id, content, feature = null) =>
+// Stores the question AND asks the RAG pipeline (filtered by user_id and optional
+// document_id / file_id). Resolves to {user_message, assistant_message | null, error | null,
+// sources: [filenames], citations: [{n, document_id, filename, page, section, score, text}], found, best_score}.
+export const askAi = (id, content, feature = null, documentId = null) =>
   request(`/conversations/${id}/ask`, {
     method: 'POST',
-    json: { content, feature },
+    json: {
+      content,
+      feature,
+      ...(documentId != null ? { document_id: Number(documentId) } : {}),
+    },
+  })
+
+export const ragAsk = (question, { fileId = null, notebookId = null, topK = 3 } = {}) =>
+  request('/query/ask', {
+    method: 'POST',
+    json: {
+      question,
+      top_k: topK,
+      ...(fileId != null ? { file_id: Number(fileId) } : {}),
+      ...(notebookId != null ? { notebook_id: Number(notebookId) } : {}),
+    },
   })
 
 // ---- Infographic ----

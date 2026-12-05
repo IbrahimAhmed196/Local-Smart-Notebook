@@ -76,6 +76,7 @@ class Message(Base):
     feature = Column(String, nullable=False, default="chat")
     artifact_path = Column(String, nullable=True)
     artifact_type = Column(String, nullable=True)
+    citations = Column(JSON, nullable=True)
 
     conversation = relationship("Conversation", back_populates="messages")
 

@@ -16,11 +16,16 @@ The "enough evidence" flag is the anti-hallucination part: if nothing relevant
 was found, the LLM is told to say "I couldn't find this in your files" instead
 of inventing an answer. The "Check" step after this can reuse the same chunks.
 
-Quick test:
-    python retrieval.py
+Usage (answers ONE question from the top 3 chunks):
+    python retrieval.py "How many books can a student borrow?"
+    python retrieval.py            (asks for the question interactively)
 """
 
 import json
+import os
+import sys
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 
 from embed_nomic import embed_query, MODEL_KEY
@@ -31,10 +36,15 @@ from vector_store import collection, search
 # 1. SETTINGS (tune these on your real documents)
 # ==========================================
 
-DEFAULT_TOP_K = 5          # chunks sent to the LLM
+DEFAULT_TOP_K = 3          # chunks sent to the LLM (answer is based on the top 3)
 FETCH_K = 20               # candidates pulled from Chroma before filtering
 MIN_SCORE = 0.6           # cosine similarity (1.0 = identical). TUNE THIS, see README notes.
 MAX_CONTEXT_CHARS = 12000  # hard cap on the context text sent to the LLM
+
+# Local LLM (Ollama) used to write the answer from the retrieved chunks
+OLLAMA_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+OLLAMA_MODEL = os.getenv("CHAT_MODEL", "qwen2.5:3b")
+OLLAMA_TIMEOUT = 300
 
 
 # ==========================================
@@ -116,13 +126,16 @@ def _fetch_neighbors(hit: RetrievedChunk, meta: dict, user_id, conversation_id, 
     if index < 0:
         return []
 
+    conditions = [
+        {"user_id": str(user_id)},
+        {"file_id": str(meta["file_id"])},
+        {"chunk_index": {"$in": [index - 1, index + 1]}},
+    ]
+    if conversation_id is not None:
+        conditions.append({"conversation_id": str(conversation_id)})
+
     data = collection.get(
-        where={"$and": [
-            {"user_id": str(user_id)},
-            {"conversation_id": str(conversation_id)},
-            {"file_id": str(meta["file_id"])},
-            {"chunk_index": {"$in": [index - 1, index + 1]}},
-        ]},
+        where={"$and": conditions},
         include=["documents", "metadatas"],
     )
 
@@ -142,7 +155,7 @@ def _fetch_neighbors(hit: RetrievedChunk, meta: dict, user_id, conversation_id, 
 def retrieve(
     query: str,
     user_id,
-    conversation_id,
+    conversation_id=None,
     file_id=None,
     top_k: int = DEFAULT_TOP_K,
     fetch_k: int = FETCH_K,
@@ -243,11 +256,12 @@ def format_context(result: RetrievalResult, max_chars: int = MAX_CONTEXT_CHARS) 
 SYSTEM_PROMPT = (
     "You answer questions using ONLY the numbered sources provided below.\n"
     "Rules:\n"
-    "1. If the sources do not contain the answer, reply exactly: "
-    "\"I couldn't find this in your documents.\" Do not use outside knowledge.\n"
-    "2. Cite the source number after each claim, like [1] or [2][3].\n"
-    "3. Never invent numbers, names, or quotes that are not in the sources.\n"
-    "4. If the sources only partly answer, say what is missing."
+    "1. Read every source carefully, including Markdown tables, bullet lists, and Q&A lines.\n"
+    "2. If any source answers the question (including yes/no questions), give a clear, accurate "
+    "answer based strictly on that source and cite its number like [1] or [1][2].\n"
+    "3. Only if NONE of the sources contain information relevant to the question, reply with the "
+    "exact sentence: \"I couldn't find this in your documents.\" Do not use outside knowledge.\n"
+    "4. Never invent numbers, names, times, or quotes that are not stated in the sources."
 )
 
 NO_EVIDENCE_ANSWER = "I couldn't find this in your documents."
@@ -269,6 +283,44 @@ def build_prompt(result: RetrievalResult) -> list[dict] | None:
             "content": f"Sources:\n{format_context(result)}\n\nQuestion: {result.query}",
         },
     ]
+
+
+def _call_ollama(messages: list[dict]) -> str:
+    """Send chat messages to the local Ollama server and return the reply text."""
+    payload = json.dumps({
+        "model": OLLAMA_MODEL,
+        "messages": messages,
+        "stream": False,
+        "options": {"temperature": 0.0},
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        f"{OLLAMA_URL}/api/chat",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.URLError as e:
+        raise RuntimeError(
+            f"Could not reach Ollama at {OLLAMA_URL} (is it running?): {e}"
+        ) from e
+    return data.get("message", {}).get("content", "").strip()
+
+
+def answer_question(query: str, user_id, conversation_id, file_id=None,
+                    top_k: int = DEFAULT_TOP_K) -> tuple[str, RetrievalResult]:
+    """
+    Answer ONE question using only the top `top_k` (default 3) chunks.
+    If no chunk passes MIN_SCORE, return NO_EVIDENCE_ANSWER without calling the LLM.
+    """
+    result = retrieve(query, user_id, conversation_id, file_id=file_id, top_k=top_k)
+    messages = build_prompt(result)
+    if messages is None:
+        return NO_EVIDENCE_ANSWER, result
+
+    reply = _call_ollama(messages)
+    return (reply or NO_EVIDENCE_ANSWER), result
 
 
 def to_sources(result: RetrievalResult) -> list[dict]:
@@ -298,17 +350,17 @@ if __name__ == "__main__":
     # Same ids used in vector_store.py's __main__
     USER_ID, CONVERSATION_ID = "u1", "c1"
 
-    questions = [
-        "What is the main goal of Local Smart Notebook?",
-        "What models or tools are used in this project?",
-        "What is the recipe for chocolate cake?",   # off-topic: should find NO evidence
-    ]
+    question = " ".join(sys.argv[1:]).strip() or input("Question: ").strip()
+    if not question:
+        sys.exit("No question given.")
 
-    for q in questions:
-        res = retrieve(q, USER_ID, CONVERSATION_ID, with_neighbors=False)
-        print("\n" + "=" * 70)
-        print(f"Q: {q}")
-        print(f"has_evidence={res.has_evidence}  best_score={res.best_score}")
-        for c in res.chunks:
-            preview = " ".join(c.text.split())[:110]
-            print(f"  #{c.rank} {c.score:.3f} | {c.citation()}\n       {preview}...")
+    answer, res = answer_question(question, USER_ID, CONVERSATION_ID)
+
+    print("\n" + "=" * 70)
+    print(f"Q: {question}")
+    print(f"has_evidence={res.has_evidence}  best_score={res.best_score}")
+    for c in res.chunks:
+        preview = " ".join(c.text.split())[:110]
+        print(f"  [{c.rank}] {c.score:.3f} | {c.citation()}\n       {preview}...")
+    print("\nAnswer:")
+    print(answer)
