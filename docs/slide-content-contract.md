@@ -18,7 +18,7 @@ deck = generate_presentation_content(
 ## Who does what
 | The LLM | The code |
 |---|---|
-| writes subtitle, bullets, speaker notes | checks that every cited id is one of the sources given for that slide (`presentations/citation_validator.py`), retries once, then removes what is still invalid |
+| writes subtitle, bullets, speaker notes | checks slide text against the layout registry and validates cited ids against the sources shown. The correction prompt names the violations so the model can revise its draft |
 | cites sources with short ids (`S1`, `S2` ...) | maps them back to the real `chunk_id`s and builds the slide's `citations` list |
 | **names** the file, sheet and columns of a chart or table | reads the real file with pandas and computes every number (`presentations/data/`); the model sees a short description of each column (below) and, after the chart or table is built, the data facts (below), but never a number it could use without a citation |
 
@@ -98,18 +98,22 @@ that cites a fact but quotes a number found in none of its cited sources gets a 
 fields. The schema, the outline, the prompt, the slide agent and the renderer all read it, so they cannot disagree any more
 (`SLIDE_LAYOUTS` in `presentations/schemas/slide_content.py` is just the registry's list of layouts the model may choose).
 
-| layout | fields used | bullets (the prompt asks for this, the agent trims to the max) | aliases |
+| layout | fields used | bullet range | aliases |
 |---|---|---|---|
 | `title` | `subtitle` | none | |
 | `bullet_points` | `bullets` | 3 to 5 | `bullets`, `bullet_point`, `bullet` |
 | `two_columns` | `bullets` = left column, `right_bullets` = right column | 2 to 4 per column | `two_column`, `two_cols` |
 | `comparison` | `left_title` + `bullets`, `right_title` + `right_bullets` | 2 to 5 per side | `compare`, `versus` |
 | `chart` | `chart` (categories + series, already computed) and `bullets` | 1 to 3 | |
-| `table` | `table` (columns + rows, already read) and `bullets` | 1 to 3 | |
+| `table` | `table` (columns + rows, already read) and `bullets` | 1 to 2 | |
 | `stat_highlight` | `stats` (1 to 4 figures) | none | `stat`, `stats`, `stat_highlights`, `key_figures` |
 | `conclusion` | `bullets` = takeaways, `next_steps` (optional) | 2 to 4 takeaways, 0 to 3 next steps | `closing`, `conclusions` |
 
-Every bullet may have at most 18 words (also from the registry). Every slide also has `speaker_notes`, `citations` and `warnings`.
+The prompt lets the model choose a count within the layout's range and asks for balanced columns. Each layout sets its own word, bullet character
+and combined character limits. The combined limit counts the title, subtitle, both columns and next steps. A correction can cover both text and
+citation issues in one call. Each slide gets at most one text correction, shared with the data-facts pass. If problems remain, the writer keeps the
+first distinct points that fit, shortening only at sentence or word boundaries. The writer records the issues in `warnings` and keeps fewer
+points when there is too little usable text. Every slide also has `speaker_notes` and `citations`.
 The renderer treats an unknown layout as `bullet_points`. A layout whose `required` fields are empty is drawn as the layout's `fallback`:
 a `chart` / `table` slide without its data is a `bullet_points` slide, a `comparison` without both side titles is a `two_columns` slide (so
 no right column is ever lost), and a `stat_highlight` without figures is a `bullet_points` slide.
@@ -205,7 +209,7 @@ equal to the old hard-coded one, so nothing changes until you set it; the full l
 | Ollama URL | `ollama_base_url` (`OLLAMA_BASE_URL`, shared with chat) | `http://localhost:11434` |
 | Temperatures | `outline_temperature`, `slide_temperature` | 0.3, 0.1 |
 | Context window | `presentation_num_ctx` | 8192 |
-| Attempts | `ollama_json_max_attempts` (bad JSON), `slide_max_attempts` (unknown source ids) | 2, 2 |
+| Attempts | `ollama_json_max_attempts` (bad JSON), `slide_max_attempts` (draft correction budget for citations and text) | 2, 2 |
 | Chart limits | `presentation_chart_max_bar_categories`, `presentation_chart_max_pie_slices`, `presentation_chart_max_line_points` | 12, 8, 24 |
 | Table limits | `presentation_table_max_rows`, `presentation_table_max_columns` | 15, 6 |
 | Chart / table checks (DAT-02) | `presentation_chart_max_series`, `presentation_chart_scale_ratio_warning`, `presentation_table_max_cell_chars` | 4, 100, 60 |

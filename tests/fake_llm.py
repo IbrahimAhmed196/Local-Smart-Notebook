@@ -5,6 +5,7 @@ from collections import deque
 from copy import deepcopy
 from threading import Event
 from app.llm.cancellation import raise_if_cancelled
+from app.llm.errors import LlmInvalidOutputError
 from pydantic import BaseModel, ValidationError
 
 
@@ -75,8 +76,7 @@ class ScriptedLLMClient:
             return response_schema.model_validate(data)
 
         except (json.JSONDecodeError, ValidationError) as exc:
-            # Match the current client's public failure type.
-            raise RuntimeError(
+            raise LlmInvalidOutputError(
                 "Scripted LLM returned invalid content. "
                 f"Last error: {type(exc).__name__}: {exc}"
             ) from exc

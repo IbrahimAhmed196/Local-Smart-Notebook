@@ -7,13 +7,13 @@ from threading import Event
 import requests
 from pydantic import BaseModel, ValidationError
 from app.core.config import settings
-from app.llm.errors import LlmUnavailableError
+from app.llm.errors import LlmError, LlmUnavailableError
 from app.llm.cancellation import StreamError, post_chat_stream, raise_if_cancelled
 
 T = TypeVar("T", bound=BaseModel)
 log = logging.getLogger(__name__)
 
-class OllamaError(RuntimeError):
+class OllamaError(LlmError):
     """Base error raised by the Ollama JSON client."""
 
 class OllamaUnreachableError(OllamaError):

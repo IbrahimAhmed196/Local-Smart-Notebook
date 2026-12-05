@@ -6,9 +6,10 @@ from threading import Event
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from app.core.config import settings
-from app.core.exceptions import GenerationCancelled
 from app.llm.cancellation import raise_if_cancelled
+from app.llm.errors import LlmError
 from app.llm.ollama_client import OllamaJSONClient
+from app.presentations.bullet_constraints import review_text
 from app.presentations.citation_validator import (
     collect_source_ids,
     find_invalid_source_ids,
@@ -122,8 +123,11 @@ def generate_slide_content(
 
     shown = _prepare_sources(chunks)
 
-    def prompt_with(feedback: str, facts: Sequence[DataFact] = ()) -> str:
-        return build_slide_prompt(
+    spec = get_layout(layout)
+
+    def request(feedback: str = "", facts: Sequence[DataFact] = ()) -> SlideContentDraft:
+        raise_if_cancelled(cancel_event)
+        prompt = build_slide_prompt(
             presentation_title=presentation_title,
             audience=audience,
             style=style,
@@ -137,54 +141,65 @@ def generate_slide_content(
             facts=facts,
             feedback=feedback,
         )
+        answer = client.generate_json(
+            prompt, SlideContentDraft, temperature=TEMPERATURE, num_ctx=NUM_CTX, cancel_event=cancel_event
+        )
+        raise_if_cancelled(cancel_event)
+        return answer
 
     draft: Optional[SlideContentDraft] = None
     feedback = ""
-    for _ in range(MAX_ATTEMPTS):
+    text_retry_used = False
+    for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            draft = client.generate_json(
-                prompt_with(feedback),
-                SlideContentDraft,
-                temperature=TEMPERATURE,
-                num_ctx=NUM_CTX,
-                cancel_event=cancel_event,
-            )
-        except GenerationCancelled:
-            raise
-        except Exception as exc:
+            draft = request(feedback)
+        except LlmError as exc:
+            raise_if_cancelled(cancel_event)
             log.exception("Slide %s: the LLM call failed", item.slide_number)
             if draft is None:
-                return _fallback_slide(item, layout, warnings, str(exc))
+                return _fallback_slide(item, layout, warnings, str(exc), attempt)
+            warnings.append(f"The model could not revise the draft ({exc}); the previous draft was kept.")
             break
 
         invalid = find_invalid_source_ids(_cited(draft), shown.keys())
-        if not invalid:
+        _, text_issues = review_text(item.title, draft, spec)
+        if attempt == MAX_ATTEMPTS:
             break
-        feedback = _correction(invalid, list(shown.keys()))
+        feedback = _correction(invalid, list(shown.keys())) if invalid else ""
+        if text_issues and not text_retry_used:
+            feedback += _text_feedback(text_issues)
+            text_retry_used = True
+        if not feedback:
+            break
 
     # Week 6 presentation edits (DAT-06): the model chose the chart / table without seeing it. Now that Python can
     # build it, compute the facts and let the model write the bullets again from them (a second, short model call).
     facts: List[DataFact] = []
-    uses_data = layout in DATA_LAYOUTS or get_layout(layout).optional_data
+    uses_data = spec.needs_data or spec.optional_data
     if uses_data and settings.presentation_slide_data_facts:
         facts = _data_facts(layout, draft, data_files)
         if facts:
-            raise_if_cancelled(cancel_event)
             try:
-                again = client.generate_json(
-                    prompt_with("", facts),
-                    SlideContentDraft,
-                    temperature=TEMPERATURE,
-                    num_ctx=NUM_CTX,
-                    cancel_event=cancel_event,
-                )
-            except GenerationCancelled:
-                raise
-            except Exception as exc:  # keep the first bullets rather than lose the slide
+                again = request(facts=facts)
+            except LlmError as exc:
+                raise_if_cancelled(cancel_event)
                 log.exception("Slide %s: the LLM call with the data facts failed", item.slide_number)
                 warnings.append(f"The data facts could not be used ({exc}); the first bullets were kept.")
                 facts = []
             else:  # only the words change: the chart / table choice and the layout stay as they were
+                _, text_issues = review_text(item.title, again, spec)
+                if text_issues and not text_retry_used and MAX_ATTEMPTS > 1:
+                    try:
+                        again = request(_text_feedback(text_issues), facts)
+                    except LlmError as exc:
+                        raise_if_cancelled(cancel_event)
+                        log.exception("Slide %s: the LLM call to revise the data-facts draft failed", item.slide_number)
+                        warnings.append(f"The model could not revise the data-facts draft ({exc}).")
+                again, text_issues = review_text(item.title, again, spec)
+                if text_issues:
+                    warnings.append(_text_warning(text_issues))
+                if spec.min_bullets and not again.bullets and draft.bullets:
+                    warnings.append("The data-facts draft provided no usable bullets, so the first bullets were kept.")
                 update = {
                     "bullets": again.bullets or draft.bullets,
                     "speaker_notes": again.speaker_notes or draft.speaker_notes,
@@ -221,13 +236,14 @@ def _finish_slide(
             left_title = right_title = None
 
     spec = get_layout(layout)
-    bullets = _clean_bullets(strip_invalid_source_ids(draft.bullets, valid_ids), spec.max_bullets)
-    right_bullets = _clean_bullets(strip_invalid_source_ids(draft.right_bullets, valid_ids), spec.max_bullets)
-    if spec.columns < 2:
-        right_bullets = []
-    elif layout == "comparison" and len(bullets) != len(right_bullets):
+    text, issues = review_text(item.title, draft, spec)
+    if issues:
+        warnings.append(_text_warning(issues))
+    bullets = strip_invalid_source_ids(text.bullets, valid_ids)
+    right_bullets = strip_invalid_source_ids(text.right_bullets, valid_ids)
+    if layout == "comparison" and len(bullets) != len(right_bullets):
         warnings.append(f"The two sides have different numbers of points ({len(bullets)} and {len(right_bullets)}).")
-    next_steps = _clean_bullets(strip_invalid_source_ids(draft.next_steps, valid_ids), spec.max_next_steps)  # OUT-03
+    next_steps = strip_invalid_source_ids(text.next_steps, valid_ids)
     facts_by_id = {fact.fact_id: fact for fact in facts}
     stats = _clean_stats(draft.stats, spec, shown, facts_by_id, valid_ids, warnings) if layout == "stat_highlight" else []
 
@@ -269,6 +285,11 @@ def _finish_slide(
         right_bullets = strip_invalid_source_ids(right_bullets, shown.keys())
         if not bullets:
             bullets = [Bullet(text=item.purpose)]
+        fallback = text.model_copy(update={"bullets": bullets, "right_bullets": right_bullets, "next_steps": []})
+        text, issues = review_text(item.title, fallback, get_layout(layout))
+        if issues:
+            warnings.append(_text_warning(issues))
+        bullets, right_bullets = text.bullets, text.right_bullets
     # A conclusion restates the deck, so a missing citation there is not worth a warning on every deck.
     if shown and layout != "conclusion":
         uncited = sum(1 for b in bullets + right_bullets if not b.source_ids)
@@ -305,7 +326,7 @@ def _finish_slide(
         slide_number=item.slide_number,
         title=item.title,
         layout_type=layout,
-        subtitle=(draft.subtitle or "").strip() or None,
+        subtitle=text.subtitle,
         bullets=_real_ids(bullets, real_ids),
         right_bullets=_real_ids(right_bullets, real_ids),
         speaker_notes=draft.speaker_notes.strip(),
@@ -329,7 +350,7 @@ def _tag(item: SlideOutlineItem, message: str) -> str:
     return f"Slide {item.slide_number} ('{item.title}'): {message}"
 
 
-def _fallback_slide(item: SlideOutlineItem, layout: str, warnings: List[str], reason: str) -> SlideContent:
+def _fallback_slide(item: SlideOutlineItem, layout: str, warnings: List[str], reason: str, attempts: int) -> SlideContent:
     layout = "title" if layout == "title" else DEFAULT_LAYOUT
     return SlideContent(
         slide_number=item.slide_number,
@@ -340,7 +361,7 @@ def _fallback_slide(item: SlideOutlineItem, layout: str, warnings: List[str], re
         + [
             _tag(
                 item,
-                f"The model call failed after {MAX_ATTEMPTS} attempt(s), so a placeholder slide was used. Reason: {reason}",
+                f"The model call failed after {attempts} attempt(s), so a placeholder slide was used. Reason: {reason}",
             )
         ],
     )
@@ -360,13 +381,12 @@ def _prepare_sources(chunks: Sequence[SourceChunk]) -> Dict[str, SourceChunk]:
     return shown
 
 
-def _clean_bullets(bullets: Sequence[Bullet], limit: int) -> List[Bullet]:
-    cleaned = []
-    for bullet in bullets:
-        text = bullet.text.strip().lstrip("•").strip()
-        if text:
-            cleaned.append(Bullet(text=text, source_ids=bullet.source_ids))
-    return cleaned[:limit]
+def _text_feedback(issues: list[str]) -> str:
+    return "\nTEXT CORRECTION:\n- " + "\n- ".join(issues) + "\nWrite the whole answer again using distinct, supported points."
+
+
+def _text_warning(issues: list[str]) -> str:
+    return "Slide text constraints were handled where possible. " + ". ".join(issues) + "."
 
 
 def _real_ids(bullets: Sequence[Bullet], real_ids: Dict[str, str]) -> List[Bullet]:

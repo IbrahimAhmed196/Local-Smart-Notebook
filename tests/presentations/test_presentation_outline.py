@@ -99,7 +99,11 @@ def test_generator_uses_one_client_for_outline_and_slide_content(scripted_llm, c
         outline_response(),
         '{"subtitle": "Sales overview", "speaker_notes": "Welcome."}',
         {
-            "bullets": [{"text": "Review the findings", "source_ids": []}],
+            "bullets": [
+                {"text": "Review the findings", "source_ids": []},
+                {"text": "Check the reporting period", "source_ids": []},
+                {"text": "Identify gaps in the available data", "source_ids": []},
+            ],
             "speaker_notes": "Discuss the findings.",
         },
     )

@@ -3,6 +3,7 @@
 import pytest
 
 from app.core.config import settings
+from app.llm.errors import LlmUnavailableError
 from app.presentations.data import (
     CheckResult,
     DataFact,
@@ -24,7 +25,7 @@ from app.presentations.schemas.slide_content import (
 )
 from app.presentations.schemas.outline import SlideOutlineItem
 from app.presentations.slide_content_agent import generate_slide_content
-from tests.presentations.slide_samples import SALES_DOCUMENT_ID, FakeClient, mock_chunks, sales_source
+from tests.presentations.slide_samples import SALES_DOCUMENT_ID, FakeClient, mock_chunks, sales_source, sample_drafts
 
 
 @pytest.fixture(autouse=True)
@@ -347,15 +348,42 @@ def test_a_made_up_fact_id_in_the_second_answer_is_removed_with_a_warning():
 
 
 def test_if_the_second_call_fails_the_first_bullets_are_kept_and_no_fact_is_cited():
-    slide = write(FakeClient.sequence(answer(("North leads", ["S1"]), chart=SPEC), RuntimeError("model is busy")))
+    slide = write(FakeClient.sequence(answer(("North leads", ["S1"]), chart=SPEC), LlmUnavailableError("model is busy")))
     assert [b.text for b in slide.bullets] == ["North leads"] and slide.chart is not None
     assert any("data facts could not be used" in w and "model is busy" in w for w in slide.warnings)
     assert all(c.text is None for c in slide.citations)
 
 
 def test_if_the_second_answer_has_no_bullets_the_first_ones_stay():
-    slide = write(FakeClient.sequence(answer(("North leads", ["S1"]), notes="first", chart=SPEC), SlideContentDraft()))
+    first = answer(("North leads", ["S1"]), notes="first", chart=SPEC)
+    slide = write(FakeClient.sequence(first, SlideContentDraft(), SlideContentDraft()))
     assert [b.text for b in slide.bullets] == ["North leads"] and slide.speaker_notes == "first"
+    assert any("no usable bullets" in warning for warning in slide.warnings)
+
+
+def test_text_retry_for_the_facts_pass_keeps_the_data_choice_and_facts():
+    client = FakeClient.sequence(
+        answer(("North leads", ["S1"]), chart=SPEC),
+        answer(("word " * 18, ["D4"])),
+        answer(("North earns 200,000", ["D4"]), chart=SPEC.model_copy(update={"title": "Ignore this"})),
+    )
+    slide = write(client)
+    assert len(client.calls) == 3
+    assert "has 18 words, maximum 14" in client.calls[2]["prompt"] and "[D4]" in client.calls[2]["prompt"]
+    assert slide.bullets == [Bullet(text="North earns 200,000", source_ids=["s4-D4"])]
+    assert slide.chart.title == SPEC.title and slide.warnings == []
+
+
+def test_the_first_draft_and_facts_pass_share_one_text_retry():
+    client = FakeClient.sequence(
+        answer(chart=SPEC),
+        answer(("North leads", ["S1"]), chart=SPEC),
+        answer(("word " * 18 + "tail", ["D4"])),
+    )
+    slide = write(client)
+    assert len(client.calls) == 3 and "minimum 1" in client.calls[1]["prompt"]
+    assert len(slide.bullets[0].text.split()) == 14
+    assert any("maximum 14" in warning for warning in slide.warnings)
 
 
 def test_a_chart_that_cannot_be_built_costs_no_second_call():
@@ -377,7 +405,7 @@ def test_the_facts_pass_can_be_switched_off(monkeypatch):
 
 @pytest.mark.parametrize("layout", ["bullet_points", "two_columns", "title"])
 def test_slides_without_a_chart_or_table_are_written_once(layout):
-    client = FakeClient.sequence(answer(("A point", ["S1"])))
+    client = FakeClient.sequence(sample_drafts()[{"title": 1, "bullet_points": 2, "two_columns": 3}[layout]])
     write(client, layout)
     assert len(client.calls) == 1
 

@@ -34,6 +34,7 @@ def test_same_cancel_event_reaches_outline_and_slides(scripted_llm):
         outline_response(),
         {"subtitle": "Hello"},
         {"bullets": []},
+        {"bullets": []},
     )
     cancel = Event()
     deck = generator.LocalLlmDeckGenerator(client=client).generate(
@@ -45,5 +46,5 @@ def test_same_cancel_event_reaches_outline_and_slides(scripted_llm):
     )
 
     assert len(deck.slides) == 2
-    assert len(client.calls) == 3
+    assert len(client.calls) == 4
     assert all(call["cancel_event"] is cancel for call in client.calls)

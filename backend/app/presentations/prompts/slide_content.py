@@ -8,29 +8,18 @@ from typing import Dict, Optional, Sequence
 
 from app.core.config import settings
 from app.presentations.data import ColumnProfile, DataFact, SourceCatalog, limits
-from app.presentations.schemas.layouts import get_layout
+from app.presentations.schemas.layouts import LayoutSpec, get_layout
 from app.presentations.schemas.slide_content import SourceChunk
 
-# Week 6 presentation edits (ARC-06): the bullet counts below are {min} / {max} placeholders that are filled
-# from the layout registry (presentations/schemas/layouts.py), so the prompt can never ask for a different number than the
-# code enforces. Adding a layout needs a rule here too (tests/presentations/test_layouts.py checks it).
-# Week 6 presentation edits (OUT-02 / OUT-03 / OUT-04): comparison, stat_highlight and conclusion. Their extra numbers
-# ({min_stats}, {max_stats}, {max_next_steps}) come from the registry as well; the character limits are in the text budget.
+# Layout-specific guidance. The bullet rules and text budgets come from the registry.
 LAYOUT_RULES: Dict[str, str] = {
-    "title": (
-        'Write only a one-line "subtitle" that says what the presentation is about. '
-        'Leave "bullets" and "right_bullets" empty.'
-    ),
-    "bullet_points": 'Write {min} to {max} bullets in "bullets". Leave "right_bullets" empty.',
-    "two_columns": (
-        'Write {min} to {max} bullets in "bullets" (left column) and {min} to {max} in "right_bullets" (right column). '
-        "The two columns should complement or contrast each other."
-    ),
+    "title": 'Write a one-line "subtitle" that says what the presentation is about.',
+    "bullet_points": "Use the main findings that serve this slide's purpose.",
+    "two_columns": "The two columns should complement or contrast each other.",
     "comparison": (
         'Write a comparison of two sides. "left_title" and "right_title" name the two sides in a few words, '
         'for example "Before" and "After" or "Option A" and "Option B". '
-        'Write {min} to {max} bullets in "bullets" (the left side) and the same number in "right_bullets" (the right side). '
-        "The bullets are aligned: the first bullet of each side covers the same aspect, then the second, and so on. "
+        "Keep corresponding bullets aligned so the audience can compare the same aspects in order. "
         "Each bullet describes only its own side; do not repeat the name of the side in every bullet."
     ),
     "chart": (
@@ -44,8 +33,7 @@ LAYOUT_RULES: Dict[str, str] = {
         'Put units in "title", for example "Revenue by region (EGP)". '
         'For requested subsets, fill "filters" with column, operator and value for each condition. '
         'Use "eq", "ne", "lt", "lte", "gt" or "gte". Use ISO dates such as 2024-01-01. '
-        "Never generate chart values; Python computes them from the spreadsheet. "
-        'Write {min} to {max} supporting bullets in "bullets". Leave "right_bullets" empty.'
+        "Never generate chart values; Python computes them from the spreadsheet."
     ),
     "table": (
         'Populate the top-level "table" field with a non-null object; do not omit it. '
@@ -62,24 +50,33 @@ LAYOUT_RULES: Dict[str, str] = {
         'For only 2024, use column="Year", operator="eq", value=2024 if Year is listed. '
         'Use "eq", "ne", "lt", "lte", "gt" or "gte" and use ISO dates such as 2024-01-01. '
         'Sort and filter columns must come from the same sheet, even if omitted from "columns". '
-        "Never generate cell values; Python reads them from the spreadsheet. "
-        'Write {min} to {max} supporting bullets in "bullets". Leave "right_bullets" empty.'
+        "Never generate cell values; Python reads them from the spreadsheet."
     ),
     "stat_highlight": (
         'Write {min_stats} to {max_stats} big figures in "stats". Each figure has "value" (the number exactly as it is written '
         'in a source, with its unit or % sign), "label" (what the number measures), an optional short "note" '
         '(one line of context) and "source_ids" (the source or data fact that contains the number). '
         "Copy numbers; never calculate, round, convert or estimate one. A figure whose number is not in a source "
-        "it cites is removed from the slide.{data_route} "
-        'Leave "bullets" and "right_bullets" empty.'
+        "it cites is removed from the slide.{data_route}"
     ),
     "conclusion": (
-        'This is the last slide. Write {min} to {max} short takeaways in "bullets": the most important things '
-        "the audience should remember. Do not introduce new facts and do not repeat an earlier bullet word for word. "
+        "Use the last slide for the most important takeaways. Do not introduce new facts or repeat an earlier bullet word for word. "
         'Optionally write up to {max_next_steps} concrete next steps or a call to action in "next_steps"; '
-        'leave "next_steps" empty when the sources suggest none. Leave "right_bullets" empty.'
+        'leave "next_steps" empty when the sources suggest none.'
     ),
 }
+
+
+def _bullet_rules(spec: LayoutSpec) -> str:
+    if not spec.max_bullets:
+        return 'Leave "bullets" and "right_bullets" empty.'
+    kind = "supporting bullets" if spec.needs_data else "bullets"
+    limits = f"Write {spec.min_bullets} to {spec.max_bullets} {kind}"
+    if spec.columns == 2:
+        fields = 'per side in "bullets" (left) and "right_bullets" (right). Keep the sides balanced.'
+    else:
+        fields = 'in "bullets". Leave "right_bullets" empty.'
+    return f"{limits} {fields} Use as many distinct, supported points as the content needs. Avoid padding."
 
 TEMPLATE = """You write the content of ONE slide of a presentation, using only the SOURCES below.
 
@@ -252,6 +249,8 @@ def build_slide_prompt(
     if spec.max_next_steps:
         text_budget += " Each next step follows the same word and character limits as a takeaway."
     text_budget += f" Keep the title, subtitle and bullets within {spec.max_slide_chars} characters combined."
+    if spec.max_next_steps:
+        text_budget += " Count next steps in this total."
     chart = spec.chart_limits
     if chart:
         text_budget += (
@@ -268,13 +267,11 @@ def build_slide_prompt(
         layout=layout,
         user_request=user_request,
         layout_rules=LAYOUT_RULES[layout].format(
-            min=spec.min_bullets,
-            max=spec.max_bullets,
             min_stats=spec.min_stats,
             max_stats=spec.max_stats,
             max_next_steps=spec.max_next_steps,
             data_route=_stat_data_route(catalog),
-        ),
+        ) + "\n" + _bullet_rules(spec),
         text_budget=text_budget,
         max_table_columns=limits.MAX_TABLE_COLUMNS,
         max_table_rows=limits.MAX_TABLE_ROWS,

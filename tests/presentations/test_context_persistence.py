@@ -27,6 +27,8 @@ OUTLINE = {
         {"slide_number": 3, "title": "Details", "purpose": "The details", "layout_type": "bullet_points"},
     ],
 }
+# The two empty content drafts each get one corrective prompt.
+SLIDE_DRAFTS = ({"subtitle": "Hi"}, {}, {}, {}, {})
  
  
 def answer(n):
@@ -92,7 +94,7 @@ def test_a_later_run_of_the_same_row_extracts_only_documents_3_to_5(db, pending,
     # JOB-05 will do this move in the service; here the test makes it by hand: back to PENDING, same row.
     failed.status, failed.error, failed.stage = PresentationStatus.PENDING, None, "queued"
     db.commit()
-    second = scripted_llm(answer(3), answer(4), answer(5), OUTLINE, {"subtitle": "Hi"}, {"bullets": []}, {"bullets": []})
+    second = scripted_llm(answer(3), answer(4), answer(5), OUTLINE, *SLIDE_DRAFTS)
     use_client(monkeypatch, second)
     p = run(db, failed)
  
@@ -111,7 +113,7 @@ def test_a_document_that_changed_since_the_first_run_is_extracted_again(db, pend
     db.commit()
     five_documents[0].sha256 = "sha-1-edited"  # the user replaced d1.txt in the meantime
  
-    second = scripted_llm(answer(1), answer(3), answer(4), answer(5), OUTLINE, {"subtitle": "Hi"}, {"bullets": []}, {"bullets": []})
+    second = scripted_llm(answer(1), answer(3), answer(4), answer(5), OUTLINE, *SLIDE_DRAFTS)
     use_client(monkeypatch, second)
     run(db, failed)
     assert sum("prepare source material" in c["prompt"] for c in second.calls) == 4  # d1 again, d2 reused
@@ -123,7 +125,7 @@ def test_unusable_documents_leave_a_warning_that_the_api_returns(db, pending, tm
     monkeypatch.setattr(readers.document_service, "get_file_path", lambda doc: Path(doc.file_path))
     monkeypatch.setattr(runner, "selected_documents", lambda db, notebook, ids: [scan])
     monkeypatch.setattr(runner, "render_deck", Mock(return_value="unused.pptx"))
-    use_client(monkeypatch, scripted_llm(OUTLINE, {"subtitle": "Hi"}, {"bullets": []}, {"bullets": []}))
+    use_client(monkeypatch, scripted_llm(OUTLINE, *SLIDE_DRAFTS))
     p = run(db, pending)
  
     assert p.status == PresentationStatus.COMPLETED

@@ -160,6 +160,9 @@ def test_the_prompt_asks_for_the_numbers_the_registry_holds(name):
     if spec.max_bullets:
         assert f"at most {spec.max_words_per_bullet} words and {spec.max_bullet_chars} characters" in prompt
         assert f"{spec.min_bullets} to {spec.max_bullets} " in prompt
+        assert "Use as many distinct, supported points as the content needs" in prompt
+        if spec.columns == 2:
+            assert "per side" in prompt and "Keep the sides balanced" in prompt
     elif spec.max_stats:
         assert f"{spec.min_stats} to {spec.max_stats} big figures" in prompt
         assert f"value within {spec.max_stat_value_chars} characters" in prompt
@@ -218,12 +221,12 @@ def test_changing_one_registry_entry_changes_both_the_prompt_and_the_trimming(mo
         presentation_title="Deck",
         audience="Team",
         chunks=mock_chunks(2),
-        client=FakeClient.sequence(many),
+        client=FakeClient.sequence(many, many),
     )
     assert len(slide.bullets) == 4
 
 
 def test_the_prompt_module_keeps_no_layout_table_of_its_own_numbers():
-    # the rules are text with {min}/{max} placeholders, never a hand-typed "3 to 5"
+    # The generic bullet rule takes its numbers from the registry at prompt-build time.
     assert "3 to 5" not in " ".join(LAYOUT_RULES.values())
     assert hasattr(prompt_module, "get_layout")

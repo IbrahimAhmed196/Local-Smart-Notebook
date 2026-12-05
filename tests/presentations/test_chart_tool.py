@@ -334,6 +334,7 @@ def test_a_file_is_read_once_per_run_and_again_after_it_changes(tmp_path, monkey
 
 
 def test_the_agent_clears_the_cache_after_a_deck(tmp_path, scripted_llm):
+    from app.llm.errors import LlmError
     from app.presentations.slide_content_agent import generate_presentation_content
     from tests.presentations.slide_samples import mock_outline
 
@@ -342,6 +343,6 @@ def test_the_agent_clears_the_cache_after_a_deck(tmp_path, scripted_llm):
     assert reader._SHEET_CACHE
     # every scripted answer is a failure -> placeholder slides; the cache must be cleared anyway
     outline = mock_outline()
-    client = scripted_llm(*[RuntimeError("x")] * len(outline.slides))
+    client = scripted_llm(*[LlmError("x")] * len(outline.slides))
     generate_presentation_content(outline, data_files=src, client=client)
     assert not reader._SHEET_CACHE

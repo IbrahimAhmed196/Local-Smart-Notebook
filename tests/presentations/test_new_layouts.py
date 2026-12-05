@@ -86,13 +86,14 @@ def build_arabic(tmp_path, *slides):
 def test_a_comparison_slide_keeps_both_side_titles_and_both_columns():
     draft = SlideContentDraft(
         left_title="Laptops", right_title="Phones",
-        bullets=bullets("Grew 12 percent"), right_bullets=bullets("Fell short", ids=("S2",)),
+        bullets=bullets("Grew 12 percent", "Led in the north"),
+        right_bullets=bullets("Fell short", "Supply delays", ids=("S2",)),
     )
     slide, _ = write(item("comparison"), draft)
     assert slide.layout_type == "comparison"
     assert (slide.left_title, slide.right_title) == ("Laptops", "Phones")
-    assert [b.text for b in slide.bullets] == ["Grew 12 percent"]
-    assert [b.text for b in slide.right_bullets] == ["Fell short"]
+    assert [b.text for b in slide.bullets] == ["Grew 12 percent", "Led in the north"]
+    assert [b.text for b in slide.right_bullets] == ["Fell short", "Supply delays"]
     assert slide.warnings == []
 
 
@@ -118,14 +119,14 @@ def test_a_comparison_keeps_up_to_the_registry_limit_per_side_and_warns_about_un
         bullets=bullets(*[f"left {i}" for i in range(limit + 2)]),
         right_bullets=bullets("right 1", "right 2"),
     )
-    slide, _ = write(item("comparison"), draft)
+    slide, _ = write(item("comparison"), draft, draft)
     assert len(slide.bullets) == limit and len(slide.right_bullets) == 2
     assert any(f"different numbers of points ({limit} and 2)" in w for w in slide.warnings)
 
 
 def test_a_long_side_title_is_cut_between_words_and_the_cut_is_reported():
     long_title = "The new pricing model that we introduced last spring across every region"
-    draft = SlideContentDraft(left_title=long_title, right_title="Old", bullets=bullets("A"), right_bullets=bullets("B"))
+    draft = SlideContentDraft(left_title=long_title, right_title="Old", bullets=bullets("A", "B"), right_bullets=bullets("C", "D"))
     slide, _ = write(item("comparison"), draft)
     limit = get_layout("comparison").max_side_title_chars
     assert len(slide.left_title) <= limit and slide.left_title.endswith("\u2026")
@@ -134,7 +135,8 @@ def test_a_long_side_title_is_cut_between_words_and_the_cut_is_reported():
 
 
 def test_the_comparison_prompt_asks_for_titles_and_aligned_sides():
-    _, client = write(item("comparison"), SlideContentDraft(left_title="A", right_title="B", bullets=bullets("x")))
+    draft = SlideContentDraft(left_title="A", right_title="B", bullets=bullets("A1", "A2"), right_bullets=bullets("B1", "B2"))
+    _, client = write(item("comparison"), draft)
     prompt = client.calls[0]["prompt"]
     assert '"left_title" and "right_title"' in prompt and "aligned" in prompt
 
@@ -148,7 +150,7 @@ def test_a_conclusion_keeps_takeaways_and_next_steps_within_the_registry_limits(
         bullets=bullets(*[f"takeaway {i}" for i in range(spec.max_bullets + 2)]),
         next_steps=[Bullet(text=f"step {i}") for i in range(spec.max_next_steps + 2)],
     )
-    slide, _ = write(item("conclusion", number=8), draft)
+    slide, _ = write(item("conclusion", number=8), draft, draft)
     assert slide.layout_type == "conclusion"
     assert len(slide.bullets) == spec.max_bullets and len(slide.next_steps) == spec.max_next_steps
     assert slide.right_bullets == []
@@ -156,7 +158,7 @@ def test_a_conclusion_keeps_takeaways_and_next_steps_within_the_registry_limits(
 
 def test_the_conclusion_alias_and_the_old_closing_name_both_give_a_conclusion():
     for name in ("conclusion", "closing", "Conclusions"):
-        slide, _ = write(item(name, number=8), SlideContentDraft(bullets=bullets("Done")))
+        slide, _ = write(item(name, number=8), SlideContentDraft(bullets=bullets("Done", "Reviewed")))
         assert slide.layout_type == "conclusion" and slide.warnings == []
 
 

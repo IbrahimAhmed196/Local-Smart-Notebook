@@ -78,7 +78,7 @@ Any move not in the table is illegal: the API answers **409** (`ConflictError`) 
 2. **Active is exclusive.** While a row is `PENDING`, `RUNNING` or `CANCELLING` only the runner and the cancel endpoint touch it. Edit, resume, regenerate, restore and delete answer 409.
 3. **Partial results survive.** `FAILED`, `CANCELLED` and `INTERRUPTED` keep the outline, the extracted context and every finished slide.
 4. **Resume reuses the row.** Same id, no new presentation. The runner skips finished work and never duplicates or reorders slides.
-5. **Cancel is not an error.** `GenerationCancelled` is not an `LlmError`, and the slide writer's broad `except Exception` must let it pass (ARC-01 rule 6; GEN-04 narrows it to `LlmError`). A real error that happens while `CANCELLING` still ends `CANCELLED`, and the error text is kept.
+5. **Cancellation.** `GenerationCancelled` propagates through the slide writer, which catches `LlmError` for model failures (ARC-01 rule 6, GEN-04). A real error that happens while `CANCELLING` still ends `CANCELLED`, and the error text is kept.
 6. **Status says what is happening; stage says where.** A finished row keeps the stage where it stopped. Resume sets the stage to `queued` and clears `cancel_requested`.
 7. **The database is the truth.** After a restart nothing in memory survives. The in-memory cancel event only speeds up a cancel; `cancel_requested` is the durable copy.
 8. **Checkpoints, not interrupts.** The runner checks for cancellation before each stage, between documents, between slides and before rendering. The LLM call itself aborts through the event.

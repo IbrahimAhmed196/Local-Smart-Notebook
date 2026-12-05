@@ -41,15 +41,19 @@ def test_every_slide_sees_only_its_own_facts_and_the_stages_are_reported(tmp_pat
         {"subtitle": "Hello"},
         {"bullets": []},
         {"bullets": []},
+        {"bullets": []},
+        {"bullets": []},
     )
     stages = []
     run(client, [txt_document(tmp_path, 1, "sales.txt", TEXT)], progress=stages.append)
  
-    extraction_call, outline_call, _, revenue_call, weather_call = client.calls
+    extraction_call, outline_call, _, revenue_call, revenue_retry, weather_call, weather_retry = client.calls
     assert "sales.txt" in extraction_call["prompt"]
     assert "Revenue grew 12%." in outline_call["prompt"]  # the outline reads the extracted facts, not raw chunks
-    assert "Revenue grew 12%." in revenue_call["prompt"] and "Costs fell." not in revenue_call["prompt"]
-    assert "Revenue grew 12%." not in weather_call["prompt"] and "Costs fell." not in weather_call["prompt"]
+    for call in (revenue_call, revenue_retry):
+        assert "Revenue grew 12%." in call["prompt"] and "Costs fell." not in call["prompt"]
+    for call in (weather_call, weather_retry):
+        assert "Revenue grew 12%." not in call["prompt"] and "Costs fell." not in call["prompt"]
     assert stages[:3] == ["reading documents", "extracting 1/1", "outline"]
     client.assert_finished()
  

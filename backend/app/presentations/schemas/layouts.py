@@ -27,11 +27,11 @@ DEFAULT_LAYOUT = "bullet_points"  # the contract: an unknown layout is a bullet 
 class LayoutSpec:
     name: str
     aliases: Tuple[str, ...] = ()  # other spellings the model or the renderer accepts
-    min_bullets: int = 0  # per column; asked for in the prompt
-    max_bullets: int = 0  # per column; the agent trims to this (0 = the layout has no bullets)
+    min_bullets: int = 0  # per column (0 = the layout has no minimum)
+    max_bullets: int = 0  # per column (0 = the layout has no bullets)
     max_words_per_bullet: int = 0
     max_bullet_chars: int = 0
-    max_slide_chars: int = 0  # title, subtitle and both bullet lists together; excludes notes, footers and chart/table data
+    max_slide_chars: int = 0  # title, subtitle, bullets and next steps together; excludes notes, footers and chart/table data
     max_title_chars: int = 68
     max_subtitle_chars: int = 0
     columns: int = 1  # 2 = right_bullets is used as well
