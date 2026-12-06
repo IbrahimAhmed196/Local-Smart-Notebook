@@ -2,6 +2,7 @@
 
 from pptx.enum.text import MSO_ANCHOR
 
+from .. import images
 from ..constants import BODY_H, BODY_TOP, LABELS, MARGIN, SLIDE_W
 from ..frames import _content_slide
 from ..helpers import _fit, _para, _rect, _textbox
@@ -16,15 +17,20 @@ PANEL_GAP = 0.35
 def _render_conclusion(prs, p, th, rtl, number):
     s = p.slide
     slide = _content_slide(prs, p, th, rtl, number)
+    full_w = SLIDE_W - 2 * MARGIN
+    body_h = BODY_H
+    if p.image is not None:
+        images.draw_background(slide, p.image, th.background, rtl, s.title, th, p.lang, th.text)
+        if images.caption_height(p.image, full_w, p.lang):
+            body_h -= 0.15  # Leave room below the last card for the background caption.
     takeaways = [b.text for b in s.bullets]
     steps = [b.text for b in s.next_steps]
-    full_w = SLIDE_W - 2 * MARGIN
     cards_w = full_w * 0.62 if steps else full_w
 
     n = max(len(takeaways), 1)
-    card_h = min((BODY_H - GAP * (n - 1)) / n, MAX_CARD_H)
+    card_h = min((body_h - GAP * (n - 1)) / n, MAX_CARD_H)
     stack_h = n * card_h + (n - 1) * GAP
-    top = BODY_TOP + (BODY_H - stack_h) / 2  # a short stack is centred in the body
+    top = BODY_TOP + (body_h - stack_h) / 2  # a short stack is centred in the body
 
     text_w, text_h = cards_w - 0.65, card_h - 0.2
     size = min(

@@ -168,8 +168,9 @@ One schema, `ImageSpec` in `presentations/schemas/images.py`, is used by the out
 | `attribution`, `caption`, `alt_text` | credit line (a model, a photographer, `report.pdf, p.4`), the caption shown under the picture, and the text for screen readers |
 | `placement` | `right`, `left`, `top`, `full`, `background`; empty = the layout's default |
 
-The registry says which layouts can draw a picture (`LayoutSpec.image_placements`, `default_image_placement`): `title` (`right`, `left`,
-`background`; default `right`) and `bullet_points` (all five; default `right`). Every other layout ignores an image with a warning.
+The registry gives `title` three placements (`right`, `left`, and `background`), with `right` as the default.
+`bullet_points` supports all five placements and also defaults to `right`. `conclusion` uses `background` behind its cards and next-steps panel.
+Other layouts ignore images and emit a warning.
 
 The renderer (`pptx/images.py`) is given an `image_resolver(asset_id) -> Path | bytes | None` (`build_pptx(..., image_resolver=...)`;
 `FolderResolver(folder)` is a safe one that never leaves its folder). It does not generate, search or store images. It decodes the file

@@ -151,6 +151,8 @@ LAYOUTS: Tuple[LayoutSpec, ...] = (
         max_bullet_chars=85,
         max_slide_chars=480,
         max_next_steps=3,
+        image_placements=("background",),
+        default_image_placement="background",
     ),
 )
 

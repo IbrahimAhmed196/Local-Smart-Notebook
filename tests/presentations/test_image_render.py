@@ -112,7 +112,7 @@ def placements():
 @pytest.mark.parametrize("layout,placement", placements())
 def test_every_placement_a_layout_declares_draws_the_picture_inside_the_slide(tmp_path, resolver, layout, placement):
     image = spec(placement=placement)
-    slide = title_slide(image) if layout == "title" else bullet_slide(image, n=0 if placement == "full" else 3)
+    slide = title_slide(image) if layout == "title" else bullet_slide(image, n=0 if placement == "full" else 3, layout=layout)
     prs, warnings = render(tmp_path, deck(slide) if layout == "title" else deck(title_slide(), slide), resolver)
     drawn = prs.slides[0 if layout == "title" else 1]
     (pic,) = pictures(drawn)
@@ -152,6 +152,32 @@ def test_a_layout_that_cannot_show_a_picture_ignores_it_with_a_warning(resolver,
     images.prepare_image(planned, resolver)
     assert planned.image is None
     assert planned.warnings == [f"the '{layout}' layout can not show a picture - the image was left out"]
+
+
+def test_a_conclusion_slide_shows_its_picture_behind_the_cards(tmp_path, resolver):
+    slide = bullet_slide(
+        spec(caption="Our regions", origin="user_upload"), layout="conclusion", n=4, chars=60,
+        next_steps=[Bullet(text=prose(40)) for _ in range(3)],
+    )
+    prs, warnings = render(tmp_path, deck(title_slide(), slide), resolver)
+    drawn = prs.slides[1]
+    (pic,) = pictures(drawn)
+    assert warnings == [] and drawn.shapes[0].shape_id == pic.shape_id
+    assert "Next steps" in under_text(drawn)
+    caption = next(shape for shape in text_boxes(drawn) if shape.text.startswith("Our regions"))
+    assert LABELS["en"]["user_image"] in caption.text
+    panels = [shape for shape in drawn.shapes if shape.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE and shape.top >= BODY_TOP * EMU]
+    assert max(shape.top + shape.height for shape in panels) < caption.top
+    assert_text_fits_its_box(prs, skip_slides=(1,))
+
+
+@pytest.mark.parametrize("placement", ["right", "left", "top", "full"])
+def test_a_conclusion_slide_falls_back_to_background_with_a_warning(tmp_path, resolver, placement):
+    slide = bullet_slide(spec(placement=placement), layout="conclusion", n=2)
+    prs, warnings = render(tmp_path, deck(title_slide(), slide), resolver)
+    (pic,) = pictures(prs.slides[1])
+    assert box(pic) == pytest.approx((0, 0, SLIDE_W, SLIDE_H), abs=0.01)
+    assert len(warnings) == 1 and f"'{placement}'" in warnings[0] and "'background'" in warnings[0]
 
 
 def test_a_comparison_slide_with_an_image_is_built_without_it_and_warns(tmp_path, resolver):
@@ -489,7 +515,11 @@ def test_the_prepare_step_is_a_no_op_for_a_slide_with_no_image():
 
 def test_every_layout_that_supports_images_has_a_renderer_for_each_placement():
     # guards the registry and the renderers drifting apart: IMG-02 draws exactly what the registry promises
-    drawn = {"title": {"right", "left", "background"}, "bullet_points": {"right", "left", "top", "full", "background"}}
+    drawn = {
+        "title": {"right", "left", "background"},
+        "bullet_points": {"right", "left", "top", "full", "background"},
+        "conclusion": {"background"},
+    }
     for spec_ in LAYOUTS:
         assert set(spec_.image_placements) == drawn.get(spec_.name, set())
     assert get_layout("bullet_points").default_image_placement == "right"
