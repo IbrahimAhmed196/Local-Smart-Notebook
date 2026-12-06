@@ -279,26 +279,71 @@ def test_chart_values_come_from_the_file_and_the_model_never_sees_them():
     assert "DATA FACTS" in client.calls[1]["prompt"] and "200,000" in client.calls[1]["prompt"]
 
 
-def test_a_chart_naming_a_missing_column_is_dropped_and_the_slide_still_works():
+def test_a_chart_naming_a_missing_column_gets_a_catalog_based_retry():
     spec = ChartSpec(
         chart_type="bar", title="x", document_id=SALES_DOCUMENT_ID, x_column="Region", y_columns=["Profit"]
     )
-    slide = write(
-        item("chart", 4), FakeClient.sequence(draft(("North leads", ["S1"]), chart=spec)), data_files=[sales_source()]
+    client = FakeClient.sequence(
+        draft(("North leads", ["S1"]), chart=spec),
+        draft(("North leads", ["S1"]), chart=spec.model_copy(update={"y_columns": ["Revenue"]})),
+        draft(("North leads", ["D4"])),
     )
-    assert slide.chart is None and slide.layout_type == "bullet_points"
-    assert slide.bullets[0].text == "North leads"
-    assert any("Chart dropped" in w and "Profit" in w and w.startswith("Slide ") for w in slide.warnings)
+    slide = write(item("chart", 4), client, data_files=[sales_source()])
+    assert slide.chart is not None and slide.layout_type == "chart"
+    feedback = client.calls[1]["prompt"]
+    assert "CHART CORRECTION" in feedback and "Profit" in feedback and "Revenue (number)" in feedback
+    assert "DATA FACTS" in client.calls[2]["prompt"]
+    assert not slide.is_placeholder and not slide.warnings
 
 
 def test_a_chart_slide_without_any_chart_choice_falls_back_to_bullets():
+    client = FakeClient.sequence(SlideContentDraft(), SlideContentDraft(), draft(*FINDINGS))
     slide = write(
         item("chart", 4, purpose="Show revenue"),
-        FakeClient.sequence(SlideContentDraft(), SlideContentDraft()), data_files=[sales_source()]
+        client, data_files=[sales_source()]
     )
     assert slide.layout_type == "bullet_points" and slide.chart is None
-    assert [b.text for b in slide.bullets] == ["Show revenue"]  # never an empty slide
+    assert [b.text for b in slide.bullets] == [text for text, _ in FINDINGS]
+    assert "LAYOUT: bullet_points" in client.calls[2]["prompt"] and "DATA FALLBACK" in client.calls[2]["prompt"]
+    assert not slide.is_placeholder
     assert any("did not choose" in w for w in slide.warnings)
+
+
+def test_a_table_retry_uses_only_columns_from_the_selected_workbook(tmp_path):
+    sales = tmp_path / "sales_test.xlsx"
+    years = tmp_path / "sales_regression.xlsx"
+    pd.DataFrame({"Region": ["North"], "Product": ["Laptop"], "Revenue": [200000], "Units": [3]}).to_excel(
+        sales, index=False, sheet_name="Sales",
+    )
+    pd.DataFrame({"Year": [2025], "Revenue": [220000]}).to_excel(years, index=False, sheet_name="Sales")
+    bad = TableSpec(document_id=3, sheet="Sales", columns=["Year", "Region", "Revenue"])
+    good = bad.model_copy(update={"columns": ["Region", "Revenue"]})
+    client = FakeClient.sequence(
+        draft(("North leads", ["S1"]), table=bad),
+        draft(("North leads", ["S1"]), table=good),
+        draft(("The table shows one row", ["D1"])),
+    )
+    slide = write(item("table", 4), client, data_files=[DataSource(3, sales.name, sales), DataSource(4, years.name, years)])
+    client.assert_finished()
+    prompt = client.calls[1]["prompt"]
+    assert "TABLE CORRECTION" in prompt and "Column 'Year' not found" in prompt
+    assert 'document_id=3, file "sales_test.xlsx"' in prompt
+    assert 'document_id=4, file "sales_regression.xlsx"' in prompt
+    assert slide.layout_type == "table" and slide.table.columns == ["Region", "Revenue"]
+    assert slide.table.rows == [["North", 200000]] and not slide.warnings
+
+
+def test_invalid_table_choice_and_unusable_fallback_mark_the_slide_as_a_placeholder():
+    bad_table = TableSpec(document_id=SALES_DOCUMENT_ID, columns=["Year", "Revenue"])
+    bad = draft(("Rows", ["S1"]), table=bad_table)
+    purpose = "Show the sales table"
+    echo = draft((purpose + ".", []))
+    client = FakeClient.sequence(bad, bad, echo, echo)
+    slide = write(item("table", 4, purpose=purpose), client, data_files=[sales_source()])
+    assert "TABLE CORRECTION" in client.calls[1]["prompt"] and "Year" in client.calls[1]["prompt"]
+    assert "DATA FALLBACK" in client.calls[2]["prompt"]
+    assert slide.is_placeholder and slide.table is None and slide.bullets == []
+    assert any("needs attention" in warning for warning in slide.warnings)
 
 
 @pytest.mark.parametrize("layout", ["chart", "table"])
@@ -349,7 +394,7 @@ def test_a_chart_on_a_slide_that_is_not_a_chart_slide_is_ignored():
 
 def test_a_failed_llm_call_gives_a_valid_placeholder_slide_instead_of_an_error():
     slide = write(item(purpose="Summarise the results"), FakeClient.sequence(LlmUnavailableError("Ollama is down")))
-    assert slide.bullets == [Bullet(text="Summarise the results")]
+    assert slide.is_placeholder and slide.bullets == []
     assert slide.layout_type == "bullet_points"
     assert any("Ollama is down" in w for w in slide.warnings)
 
@@ -608,5 +653,5 @@ def test_scripted_llm_failures_produce_placeholder_slides(scripted_llm, response
 
     assert len(client.calls) == 1
     assert slide.layout_type == "bullet_points"
-    assert slide.bullets == [Bullet(text="Summarise the results")]
+    assert slide.is_placeholder and slide.bullets == []
     assert any("placeholder slide" in warning for warning in slide.warnings)

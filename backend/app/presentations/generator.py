@@ -12,7 +12,6 @@ from app.llm.ollama_client import OllamaJSONClient
 from app.presentations.context.errors import ContextError
 from app.presentations.context.llm_provider import LlmContextProvider
 from app.presentations.context.schemas import ContextOptions, PresentationContext
-from app.presentations.context.selection import overview_chunks
 from app.presentations.data import describe_sources, sources_from_documents
 from app.presentations.interfaces import ContextProvider, DeckGenerator, GenerationSources, ProgressCallback
 from app.presentations.outline import generate_outline
@@ -84,10 +83,8 @@ class LocalLlmDeckGenerator:
         return generate_outline(
             self.client,
             options,
-            overview_chunks(sources.context),
-            [d.filename for d in sources.data_files],
-            # Week 6 presentation edits (DAT-05): the outline also gets the description of the spreadsheets.
-            catalog=describe_sources(sources.data_files),
+            context=sources.context,
+            data_catalog=describe_sources(sources.data_files),
             cancel_event=cancel_event,
         )
 

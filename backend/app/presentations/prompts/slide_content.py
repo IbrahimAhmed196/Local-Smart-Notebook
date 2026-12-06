@@ -9,6 +9,7 @@ from typing import Dict, Optional, Sequence
 from app.core.config import settings
 from app.presentations.data import ColumnProfile, DataFact, SourceCatalog, limits
 from app.presentations.schemas.layouts import LayoutSpec, get_layout
+from app.presentations.schemas.outline import DataHint
 from app.presentations.schemas.slide_content import SourceChunk
 
 # Layout-specific guidance. The bullet rules and text budgets come from the registry.
@@ -229,6 +230,7 @@ def build_slide_prompt(
     sources: Dict[str, SourceChunk],
     catalog: Sequence[SourceCatalog] = (),
     facts: Sequence[DataFact] = (),
+    data_hint: DataHint | None = None,
     feedback: str = "",
 ) -> str:
     spec = get_layout(layout)
@@ -257,6 +259,13 @@ def build_slide_prompt(
             f" Chart limits: {chart['max_series']} series, {chart['max_bar_categories']} bar categories, "
             f"{chart['max_line_points']} line points or {chart['max_pie_slices']} pie slices."
         )
+    data_files = render_data_files(catalog)
+    if data_hint is not None and not facts:
+        data_files += (
+            "\nOUTLINE DATA HINT\n"
+            "Use this plan when it fits the request. DATA FILES is the authority for identifiers.\n"
+            f"{data_hint.model_dump_json(exclude_defaults=True)}\n"
+        )
     return TEMPLATE.format(
         presentation_title=presentation_title,
         audience=audience,
@@ -276,7 +285,7 @@ def build_slide_prompt(
         max_table_columns=limits.MAX_TABLE_COLUMNS,
         max_table_rows=limits.MAX_TABLE_ROWS,
         sources=render_sources(sources),
-        data_files=render_data_files(catalog),
+        data_files=data_files,
         data_facts=render_data_facts(facts, layout),
         feedback=feedback,
     )

@@ -81,10 +81,14 @@ def options():
 def test_the_repair_keeps_language_and_sections():
     outline = PresentationOutlineResponse(
         presentation_title="T", target_audience="A", language="ar", sections=["One", "Two"],
-        slides=[item("title"), item("bullet_points", section="One")],
+        slides=[
+            item("title"),
+            SlideOutlineItem(slide_number=2, title="Topic", purpose="Details", layout_type="bullet_points", section="One"),
+            SlideOutlineItem(slide_number=3, title="End", purpose="Wrap up", layout_type="conclusion"),
+        ],
     )
     outline.slides[1].slide_number = 2
-    cleaned = clean_outline(outline, {**options(), "num_slides": 2}, has_data=False)
+    cleaned = clean_outline(outline, options(), has_data=False)
     assert (cleaned.language, cleaned.sections, cleaned.slides[1].section) == ("ar", ["One", "Two"], "One")
  
  
@@ -92,8 +96,12 @@ def test_the_repair_drops_the_data_hint_when_there_is_no_spreadsheet():
     hint = DataHint(kind="chart", chart_type="bar")
     outline = PresentationOutlineResponse(
         presentation_title="T", target_audience="A",
-        slides=[item("title"), SlideOutlineItem(slide_number=2, title="C", purpose="P", layout_type="chart", data_hint=hint)],
+        slides=[
+            item("title"),
+            SlideOutlineItem(slide_number=2, title="C", purpose="Compare findings", layout_type="chart", data_hint=hint),
+            SlideOutlineItem(slide_number=3, title="End", purpose="Wrap up", layout_type="conclusion"),
+        ],
     )
-    cleaned = clean_outline(outline, {**options(), "num_slides": 2}, has_data=False)
+    cleaned = clean_outline(outline, options(), has_data=False)
     assert cleaned.slides[1].layout_type == "bullet_points" and cleaned.slides[1].data_hint is None
 

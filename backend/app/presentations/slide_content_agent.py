@@ -7,7 +7,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from app.core.config import settings
 from app.llm.cancellation import raise_if_cancelled
-from app.llm.errors import LlmError
+from app.llm.errors import LlmError, LlmInvalidOutputError
 from app.llm.ollama_client import OllamaJSONClient
 from app.presentations.bullet_constraints import review_text
 from app.presentations.citation_validator import (
@@ -19,9 +19,11 @@ from app.presentations.citation_validator import (
 # Week 6 presentation edits (DAT-02 / DAT-06): check_chart / check_table return issues, and the data facts come
 # from the tool.
 from app.presentations.data import (
+    CheckResult,
     DataFact,
     DataSource,
     Issue,
+    SlideDataError,
     check_chart,
     check_table,
     clear_sheet_cache,
@@ -29,6 +31,7 @@ from app.presentations.data import (
     compute_table_facts,
     describe_sources,
 )
+from app.presentations.outline_validation import data_hint_issue, outline_key
 from app.presentations.prompts.slide_content import build_slide_prompt
 from app.presentations.schemas.layouts import DATA_LAYOUTS, DEFAULT_LAYOUT, find_layout, get_layout
 from app.presentations.schemas.slide_content import (
@@ -93,6 +96,7 @@ def generate_presentation_content(
         presentation_title=outline.presentation_title,
         target_audience=outline.target_audience,
         slides=slides,
+        warnings=outline.warnings,
     )
 
 
@@ -112,6 +116,7 @@ def generate_slide_content(
     raise_if_cancelled(cancel_event)
     client = client if client is not None else OllamaJSONClient(model_name=settings.presentation_model)
     layout, warnings = _normalise_layout(item.layout_type)
+    planned_data = layout in DATA_LAYOUTS
     catalog = []
     if layout in DATA_LAYOUTS:
         catalog = describe_sources(data_files)
@@ -124,6 +129,11 @@ def generate_slide_content(
     shown = _prepare_sources(chunks)
 
     spec = get_layout(layout)
+
+    fallback_instruction = (
+        "\n\nDATA FALLBACK\nWrite a normal bullet slide for the same topic using the supplied text evidence. "
+        "Keep chart and table null. The purpose describes the task. Write findings the audience can read."
+    )
 
     def request(feedback: str = "", facts: Sequence[DataFact] = ()) -> SlideContentDraft:
         raise_if_cancelled(cancel_event)
@@ -139,7 +149,8 @@ def generate_slide_content(
             sources=shown,
             catalog=catalog,
             facts=facts,
-            feedback=feedback,
+            data_hint=item.data_hint if catalog and layout == item.layout_type and not data_hint_issue(item, catalog) else None,
+            feedback=(fallback_instruction if planned_data and layout == DEFAULT_LAYOUT else "") + feedback,
         )
         answer = client.generate_json(
             prompt, SlideContentDraft, temperature=TEMPERATURE, num_ctx=NUM_CTX, cancel_event=cancel_event
@@ -148,11 +159,29 @@ def generate_slide_content(
         return answer
 
     draft: Optional[SlideContentDraft] = None
+    data_result = None
+    if layout in DATA_LAYOUTS:
+        try:
+            draft, data_result, problem = _request_data_slide(request, layout, data_files)
+        except LlmError as exc:
+            raise_if_cancelled(cancel_event)
+            log.exception("Slide %s: the LLM call failed", item.slide_number)
+            return _fallback_slide(item, layout, warnings, str(exc), 1)
+        if problem:
+            warnings.append(f"{layout.capitalize()} dropped: {problem} The correction did not resolve the data error.")
+            layout, catalog = DEFAULT_LAYOUT, []
+            spec = get_layout(layout)
+
     feedback = ""
     text_retry_used = False
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            draft = request(feedback)
+            if draft is None or feedback:
+                answer = request(feedback)
+                # Content-only retries keep the specification that already passed the data checks.
+                if data_result is not None:
+                    answer = answer.model_copy(update={layout: getattr(draft, layout)})
+                draft = answer
         except LlmError as exc:
             raise_if_cancelled(cancel_event)
             log.exception("Slide %s: the LLM call failed", item.slide_number)
@@ -162,6 +191,8 @@ def generate_slide_content(
             break
 
         invalid = find_invalid_source_ids(_cited(draft), shown.keys())
+        if planned_data and layout == DEFAULT_LAYOUT:
+            draft = _remove_purpose_bullet(item, draft)
         _, text_issues = review_text(item.title, draft, spec)
         if attempt == MAX_ATTEMPTS:
             break
@@ -175,9 +206,8 @@ def generate_slide_content(
     # Week 6 presentation edits (DAT-06): the model chose the chart / table without seeing it. Now that Python can
     # build it, compute the facts and let the model write the bullets again from them (a second, short model call).
     facts: List[DataFact] = []
-    uses_data = spec.needs_data or spec.optional_data
-    if uses_data and settings.presentation_slide_data_facts:
-        facts = _data_facts(layout, draft, data_files)
+    if (data_result is not None or spec.optional_data) and settings.presentation_slide_data_facts:
+        facts = _data_facts(layout, draft, data_files, data_result)
         if facts:
             try:
                 again = request(facts=facts)
@@ -208,7 +238,10 @@ def generate_slide_content(
                     update["stats"] = again.stats or draft.stats
                 draft = draft.model_copy(update=update)
 
-    return _finish_slide(item, layout, draft, shown, data_files, warnings, facts)
+    return _finish_slide(
+        item, layout, draft, shown, data_files, warnings, facts,
+        data_result=data_result, data_fallback=planned_data and layout == DEFAULT_LAYOUT,
+    )
 
 
 def _finish_slide(
@@ -219,6 +252,9 @@ def _finish_slide(
     data_files: Sequence[DataSource],
     warnings: List[str],
     facts: Sequence[DataFact] = (),  # Week 6 presentation edits (DAT-06): the data facts the bullets may cite
+    *,
+    data_result: CheckResult | None = None,
+    data_fallback: bool = False,
 ) -> SlideContent:
     warnings = list(warnings)
     valid_ids = list(shown.keys()) + [fact.fact_id for fact in facts]  # DAT-06: a bullet may cite D1, D2 ...
@@ -247,29 +283,12 @@ def _finish_slide(
     facts_by_id = {fact.fact_id: fact for fact in facts}
     stats = _clean_stats(draft.stats, spec, shown, facts_by_id, valid_ids, warnings) if layout == "stat_highlight" else []
 
-    chart = table = None
+    chart = data_result.data if data_result is not None and layout == "chart" else None
+    table = data_result.data if data_result is not None and layout == "table" else None
+    if data_result is not None:
+        warnings.extend(_issue_text(issue) for issue in data_result.warnings)
     problem = None
-    if layout == "chart":
-        if draft.chart is None:
-            problem = "The model did not choose any data for the chart."
-        else:
-            result = check_chart(draft.chart, data_files)  # DAT-02: a list of issues, not only an exception
-            if result.ok:
-                chart = result.data
-                warnings.extend(_issue_text(issue) for issue in result.warnings)
-            else:
-                problem = f"Chart dropped: {_issue_text(result.errors[0])}"
-    elif layout == "table":
-        if draft.table is None:
-            problem = "The model did not choose any data for the table."
-        else:
-            result = check_table(draft.table, data_files)
-            if result.ok:
-                table = result.data
-                warnings.extend(_issue_text(issue) for issue in result.warnings)
-            else:
-                problem = f"Table dropped: {_issue_text(result.errors[0])}"
-    elif layout == "stat_highlight":
+    if layout == "stat_highlight":
         if (draft.chart or draft.table) and not facts and settings.presentation_slide_data_facts:
             warnings.append("The spreadsheet data named for the figures could not be used, so no data fact was available.")
         if not stats:  # OUT-04: no figure is backed by a source, so there is no stat slide
@@ -283,13 +302,13 @@ def _finish_slide(
         next_steps = []
         bullets = strip_invalid_source_ids(bullets, shown.keys())  # ... and no bullet may cite one
         right_bullets = strip_invalid_source_ids(right_bullets, shown.keys())
-        if not bullets:
-            bullets = [Bullet(text=item.purpose)]
         fallback = text.model_copy(update={"bullets": bullets, "right_bullets": right_bullets, "next_steps": []})
         text, issues = review_text(item.title, fallback, get_layout(layout))
         if issues:
             warnings.append(_text_warning(issues))
         bullets, right_bullets = text.bullets, text.right_bullets
+    if (data_fallback or problem) and not bullets:
+        return _placeholder(item, layout, warnings + ["No usable fallback content was produced. This placeholder slide needs attention."])
     # A conclusion restates the deck, so a missing citation there is not worth a warning on every deck.
     if shown and layout != "conclusion":
         uncited = sum(1 for b in bullets + right_bullets if not b.source_ids)
@@ -346,24 +365,31 @@ def _cited(draft: SlideContentDraft) -> list:
     return [*draft.bullets, *draft.right_bullets, *draft.next_steps, *draft.stats]
 
 
+def _remove_purpose_bullet(item: SlideOutlineItem, draft: SlideContentDraft) -> SlideContentDraft:
+    purpose = outline_key(item.purpose)
+    return draft.model_copy(update={
+        "bullets": [bullet for bullet in draft.bullets if outline_key(bullet.text.strip().lstrip("•")) != purpose]
+    })
+
+
 def _tag(item: SlideOutlineItem, message: str) -> str:
     return f"Slide {item.slide_number} ('{item.title}'): {message}"
 
 
 def _fallback_slide(item: SlideOutlineItem, layout: str, warnings: List[str], reason: str, attempts: int) -> SlideContent:
+    return _placeholder(item, layout, warnings + [
+        f"The model call failed after {attempts} attempt(s). This placeholder slide needs attention. Reason: {reason}",
+    ])
+
+
+def _placeholder(item: SlideOutlineItem, layout: str, warnings: List[str]) -> SlideContent:
     layout = "title" if layout == "title" else DEFAULT_LAYOUT
     return SlideContent(
         slide_number=item.slide_number,
         title=item.title,
         layout_type=layout,
-        bullets=[] if layout == "title" else [Bullet(text=item.purpose)],
-        warnings=[_tag(item, w) for w in warnings]
-        + [
-            _tag(
-                item,
-                f"The model call failed after {attempts} attempt(s), so a placeholder slide was used. Reason: {reason}",
-            )
-        ],
+        is_placeholder=True,
+        warnings=[_tag(item, w) for w in warnings],
     )
 
 
@@ -399,20 +425,47 @@ def _issue_text(issue: Issue) -> str:
     return f"{issue.message} {issue.hint}".strip()
 
 
+def _request_data_slide(
+    request: Callable[[str], SlideContentDraft], layout: str, data_files: Sequence[DataSource],
+) -> tuple[SlideContentDraft | None, CheckResult | None, str]:
+    """Give the model one chance to correct its specification against the catalog."""
+    feedback = ""
+    validator = check_chart if layout == "chart" else check_table
+    for _ in range(2):
+        try:
+            draft = request(feedback)
+            spec = getattr(draft, layout)
+            if spec is None:
+                problem = f"The model did not choose any data for the {layout}."
+            else:
+                result = validator(spec, data_files)
+                if result.ok:
+                    return draft, result, ""
+                problem = " ".join(_issue_text(issue) for issue in result.errors)
+        except (LlmInvalidOutputError, SlideDataError) as exc:
+            problem = str(exc)
+        feedback = (
+            f"\n\n{layout.upper()} CORRECTION\n{problem}\n"
+            "Return the complete corrected draft. Use the exact document ID, sheet, and columns from one listed sheet "
+            "in DATA FILES. Check the columns used by filters and sort as well."
+        )
+    return None, None, problem
+
+
 # Week 6 presentation edits (DAT-06): facts about the chart / table the model just chose.
-def _data_facts(layout: str, draft: SlideContentDraft, data_files: Sequence[DataSource]) -> List[DataFact]:
+def _data_facts(
+    layout: str, draft: SlideContentDraft, data_files: Sequence[DataSource], result: CheckResult | None,
+) -> List[DataFact]:
     if layout == "stat_highlight":  # OUT-04: the data the model named for its figures (it is built, never drawn)
         built = _stat_data(draft, data_files)
         if built is None:
             return []
         data, spec = built
         return compute_chart_facts(data, spec.aggregation) if isinstance(data, ChartData) else compute_table_facts(data)
-    if layout == "chart" and draft.chart is not None:
-        result = check_chart(draft.chart, data_files)
-        return compute_chart_facts(result.data, draft.chart.aggregation) if result.ok else []
-    if layout == "table" and draft.table is not None:
-        result = check_table(draft.table, data_files)
-        return compute_table_facts(result.data) if result.ok else []
+    if result is not None:
+        if layout == "chart":
+            return compute_chart_facts(result.data, draft.chart.aggregation)
+        return compute_table_facts(result.data)
     return []
 
 

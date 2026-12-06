@@ -71,3 +71,4 @@ class PresentationOutlineResponse(BaseModel):
     # --- v2 (OUT-01) ---
     language: Optional[str] = Field(None, description="Language of the presentation, for example en or ar")
     sections: List[str] = Field(default_factory=list, description="The section names, in order")
+    warnings: List[str] = Field(default_factory=list, description="Repairs applied by the outline writer")

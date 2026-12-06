@@ -19,7 +19,7 @@ if TYPE_CHECKING:
         ContextOptions,
         PresentationContext,
     )
-    from app.presentations.data import DataSource
+    from app.presentations.data import DataSource, SourceCatalog
     from app.presentations.schemas.slide_content import PresentationContent, SourceChunk
     from app.presentations.schemas.outline import (
         PresentationOutlineResponse,
@@ -60,18 +60,14 @@ class ContextProvider(Protocol):
 
 
 class OutlineGenerator(Protocol):
-    """Generate an outline using the current outline-generation inputs.
-
-    OUT-05 will replace chunks/data_names with context/data_catalog and
-    update implementations and callers in the same change.
-    """
+    """Generate an outline from extracted context and the spreadsheet catalog."""
 
     def __call__(
         self,
         client: LlmClient,
         options: dict,
-        chunks: Sequence[SourceChunk],
-        data_names: Sequence[str],
+        context: PresentationContext,
+        data_catalog: Sequence[SourceCatalog] = (),
         *,
         cancel_event: Event | None = None,
     ) -> PresentationOutlineResponse: ...

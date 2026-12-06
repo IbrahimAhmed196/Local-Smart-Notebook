@@ -7,7 +7,7 @@ from threading import Event
 import requests
 from pydantic import BaseModel, ValidationError
 from app.core.config import settings
-from app.llm.errors import LlmError, LlmUnavailableError
+from app.llm.errors import LlmError, LlmInvalidOutputError, LlmUnavailableError
 from app.llm.cancellation import StreamError, post_chat_stream, raise_if_cancelled
 
 T = TypeVar("T", bound=BaseModel)
@@ -22,10 +22,10 @@ class OllamaUnreachableError(OllamaError):
 class OllamaTimeoutError(OllamaError):
     """Ollama did not answer within the configured timeout."""
 
-class OllamaInvalidJSONError(OllamaError):
+class OllamaInvalidJSONError(OllamaError, LlmInvalidOutputError):
     """The model returned invalid JSON."""
 
-class OllamaSchemaError(OllamaError):
+class OllamaSchemaError(OllamaError, LlmInvalidOutputError):
     """The model returned JSON that does not match the requested schema."""
 
 class OllamaFormatRejectedError(OllamaError):

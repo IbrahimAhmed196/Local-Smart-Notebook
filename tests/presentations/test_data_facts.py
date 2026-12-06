@@ -386,14 +386,15 @@ def test_the_first_draft_and_facts_pass_share_one_text_retry():
     assert any("maximum 14" in warning for warning in slide.warnings)
 
 
-def test_a_chart_that_cannot_be_built_costs_no_second_call():
-    broken = ChartSpec(
-        chart_type="bar", title="x", document_id=SALES_DOCUMENT_ID, x_column="Region", y_columns=["Profit"]
+def test_a_chart_draft_with_invalid_schema_gets_a_data_correction():
+    client = FakeClient.sequence(
+        {"chart": {"document_id": "not an ID"}},
+        answer(("North leads", ["S1"]), chart=SPEC),
+        answer(("North leads", ["D4"])),
     )
-    client = FakeClient.sequence(answer(("North leads", ["S1"]), chart=broken))
     slide = write(client)
-    assert len(client.calls) == 1 and slide.chart is None and slide.layout_type == "bullet_points"
-    assert any("Chart dropped" in w for w in slide.warnings)
+    assert len(client.calls) == 3 and slide.chart is not None
+    assert "CHART CORRECTION" in client.calls[1]["prompt"] and "document_id" in client.calls[1]["prompt"]
 
 
 def test_the_facts_pass_can_be_switched_off(monkeypatch):
@@ -451,7 +452,7 @@ def test_a_fact_citation_names_the_spreadsheet_of_the_data_that_was_built_not_of
     assert citation.document_id == 2 and citation.filename == "other.csv"
 
 
-def test_if_the_chart_cannot_be_built_after_all_no_bullet_keeps_a_fact_id(monkeypatch):
+def test_facts_and_the_rendered_chart_share_the_same_validated_data(monkeypatch):
     from app.presentations import slide_content_agent as agent
 
     real, calls = agent.check_chart, []
@@ -466,9 +467,9 @@ def test_if_the_chart_cannot_be_built_after_all_no_bullet_keeps_a_fact_id(monkey
 
     monkeypatch.setattr(agent, "check_chart", flaky)
     slide = write(FakeClient.sequence(answer(("x", ["S1"]), chart=SPEC), answer(("North leads", ["D4"]))))
-    assert slide.layout_type == "bullet_points" and slide.chart is None
-    assert slide.bullets[0].source_ids == [] and all(c.text is None for c in slide.citations)
-    assert any("Chart dropped: gone Try again." in w for w in slide.warnings)
+    assert calls == [1] and slide.chart is not None
+    assert slide.bullets[0].source_ids == ["s4-D4"]
+    assert slide.citations[0].text == "Highest Revenue: North with 200,000 (31.6% of the total)."
 
 
 # ---- Week 6 presentation edits (DAT-06 + cancellation): the data-facts call can be cancelled too ----

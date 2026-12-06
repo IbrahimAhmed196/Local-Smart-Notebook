@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 
 from app.presentations import generator as deck_generator
+from app.presentations.context.schemas import PresentationContext
 from app.presentations.data import (
     Catalog,
     ColumnProfile,
@@ -215,7 +216,7 @@ OUTLINE = {
     "target_audience": "A",
     "slides": [
         {"slide_number": 1, "title": "Intro", "purpose": "p", "layout_type": "title"},
-        {"slide_number": 2, "title": "End", "purpose": "p", "layout_type": "bullet_points"},
+        {"slide_number": 2, "title": "End", "purpose": "Wrap up", "layout_type": "conclusion"},
     ],
 }
 
@@ -227,26 +228,68 @@ def options():
 def test_the_outline_prompt_contains_the_catalog(scripted_llm):
     client = scripted_llm(OUTLINE)
     generate_outline(
-        client, options(), chunks=[], data_names=["sample_sales.csv"], catalog=describe_sources([sales_source()])
+        client, options(), PresentationContext(), describe_sources([sales_source()])
     )
     prompt = client.calls[0]["prompt"]
     assert "DATA FILES (spreadsheets you may use" in prompt
     assert "(single table), 8 rows:" in prompt and "Region (text) [4 distinct" in prompt
-    assert "name in its purpose the columns of DATA FILES" in prompt
-    assert prompt.index("DATA FILES") < prompt.index("DOCUMENT EXCERPTS:")  # the catalog is not inside the excerpts
+    assert "Copy the document_id, sheet and column names exactly" in prompt
+    assert "Use null for a CSV sheet" in prompt
+    assert "\nDATA FILES (spreadsheets you may use" in prompt
 
 
-def test_the_outline_prompt_is_unchanged_when_no_catalog_is_given(scripted_llm):
-    client = scripted_llm(OUTLINE)
-    generate_outline(client, options(), chunks=[], data_names=["sample_sales.csv"])
+def test_outline_preserves_chart_and_table_hints_for_cataloged_fields(scripted_llm, tmp_path):
+    path = tmp_path / "sales.xlsx"
+    pd.DataFrame({"Store Region": ["North", "South"], "Net Sales": [15, 30]}).to_excel(
+        path, sheet_name="Year End", index=False
+    )
+    catalog = describe_sources([DataSource(14, path.name, path)])
+    slides = [
+        OUTLINE["slides"][0],
+        {
+            "slide_number": 2, "title": "Sales by region", "purpose": "Compare net sales summed by store region.",
+            "layout_type": "chart",
+            "data_hint": {
+                "kind": "chart", "document_id": 14, "sheet": "Year End",
+                "chart_type": "bar", "x": "Store Region", "y": ["Net Sales"], "aggregation": "sum",
+            },
+        },
+        {
+            "slide_number": 3, "title": "Store records", "purpose": "Show the two store records.",
+            "layout_type": "table",
+            "data_hint": {
+                "kind": "table", "document_id": 14, "sheet": "Year End",
+                "columns": ["Store Region", "Net Sales"], "rows": 2,
+            },
+        },
+        {**OUTLINE["slides"][1], "slide_number": 4, "layout_type": "conclusion"},
+    ]
+    invalid = {**slides[1], "data_hint": {**slides[1]["data_hint"], "x": "Year"}}
+    client = scripted_llm({**OUTLINE, "slides": [slides[0], invalid, *slides[2:]]}, {**OUTLINE, "slides": slides})
+    outline = generate_outline(client, {**options(), "num_slides": 5}, PresentationContext(), catalog)
+
     prompt = client.calls[0]["prompt"]
-    assert "Use chart or table only to show numbers from: sample_sales.csv." in prompt and "DATA FILES" not in prompt
+    assert 'document_id=14, file "sales.xlsx"' in prompt and 'sheet "Year End"' in prompt
+    assert "Store Region (text)" in prompt and "Net Sales (number)" in prompt
+    assert 'In data_hint set kind to "chart"' in prompt and 'In data_hint set kind to "table"' in prompt
+    assert "data_hint columns Year are not listed" in client.calls[1]["prompt"]
+    chart, table = [item.data_hint for item in outline.slides[1:3]]
+    assert chart.model_dump(exclude_defaults=True) == slides[1]["data_hint"]
+    assert table.model_dump(exclude_defaults=True) == slides[2]["data_hint"]
 
 
-def test_no_spreadsheet_means_no_catalog_in_the_outline_prompt(scripted_llm):
-    client = scripted_llm(OUTLINE)
-    generate_outline(client, options(), chunks=[], data_names=[], catalog=describe_sources([]))
-    assert "DATA FILES" not in client.calls[0]["prompt"]
+def test_an_unreadable_spreadsheet_does_not_offer_data_layouts(scripted_llm, tmp_path):
+    chart = {
+        "slide_number": 2, "title": "Revenue", "purpose": "Show the comparison", "layout_type": "chart",
+        "data_hint": {"kind": "chart", "document_id": 1, "x": "Region", "y": ["Revenue"]},
+    }
+    draft = {**OUTLINE, "slides": [OUTLINE["slides"][0], chart, {**OUTLINE["slides"][1], "slide_number": 3}]}
+    client = scripted_llm(draft, draft, draft)
+    missing = DataSource(1, "missing.csv", tmp_path / "missing.csv")
+    outline = generate_outline(client, {**options(), "num_slides": 4}, PresentationContext(), describe_sources([missing]))
+    prompt = client.calls[0]["prompt"]
+    assert "DATA FILES" not in prompt and 'Use "chart"' not in prompt and 'Use "table"' not in prompt
+    assert outline.slides[1].layout_type == "bullet_points" and outline.slides[1].data_hint is None
 
 
 def test_the_deck_generator_describes_the_spreadsheets_and_gives_them_to_the_outline(monkeypatch):
@@ -255,8 +298,8 @@ def test_the_deck_generator_describes_the_spreadsheets_and_gives_them_to_the_out
     class Stop(Exception):
         pass
 
-    def spy(client, options, chunks, data_names, catalog=(), *, cancel_event=None):
-        seen.update(names=list(data_names), catalog=catalog)
+    def spy(client, options, context, data_catalog=(), *, cancel_event=None):
+        seen.update(context=context, catalog=data_catalog)
         raise Stop
 
     monkeypatch.setattr(deck_generator, "generate_outline", spy)
@@ -266,5 +309,5 @@ def test_the_deck_generator_describes_the_spreadsheets_and_gives_them_to_the_out
     with pytest.raises(Stop):
         generator.generate(notebook=None, options=options(), documents=[], progress=lambda message: None)
 
-    assert seen["names"] == ["sample_sales.csv"]
+    assert seen["context"].topic == "Sales review"
     assert [c.filename for c in seen["catalog"]] == ["sample_sales.csv"] and seen["catalog"][0].sheets[0].rows == 8

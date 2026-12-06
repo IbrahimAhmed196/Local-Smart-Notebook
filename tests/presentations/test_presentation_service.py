@@ -229,11 +229,12 @@ def test_clean_outline_repairs_numbering_layouts_and_title(has_data, include_sou
     assert [slide.title for slide in cleaned.slides] == [
         "User title",
         "Chart",
-        "Table",
+        "Conclusion",
     ]
     assert [slide.layout_type for slide in cleaned.slides] == (
-        ["title", "chart", "table"] if has_data else ["title", "bullet_points", "bullet_points"]
+        ["title", "chart", "conclusion"] if has_data else ["title", "bullet_points", "conclusion"]
     )
+    assert cleaned.warnings
 
     # Cleaning should return repaired objects without modifying the input.
     assert outline.model_dump() == original
@@ -242,11 +243,11 @@ def test_clean_outline_repairs_numbering_layouts_and_title(has_data, include_sou
 @pytest.mark.parametrize(
     ("count", "message"),
     [
-        (0, "without any slides"),
+        (0, "Expected 3 outline slides, received 0"),
         (1, "Expected 3 outline slides, received 1"),
     ],
 )
-def test_clean_outline_rejects_empty_or_short_outlines(count, message):
+def test_clean_outline_repairs_empty_or_short_outlines_without_padding(count, message):
     outline = make_outline()
     outline.slides = outline.slides[:count]
 
@@ -256,5 +257,7 @@ def test_clean_outline_rejects_empty_or_short_outlines(count, message):
         "audience": "Managers",
     }
 
-    with pytest.raises(ValueError, match=message):
-        clean_outline(outline, options, has_data=False)
+    cleaned = clean_outline(outline, options, has_data=False)
+    assert [slide.layout_type for slide in cleaned.slides] == ["title", "conclusion"]
+    assert any(message in warning for warning in cleaned.warnings)
+    assert any("requested minimum was 3" in warning for warning in cleaned.warnings)

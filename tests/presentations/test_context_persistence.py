@@ -24,7 +24,7 @@ OUTLINE = {
     "slides": [
         {"slide_number": 1, "title": "Sales", "purpose": "Open", "layout_type": "title"},
         {"slide_number": 2, "title": "Facts", "purpose": "The facts", "layout_type": "bullet_points"},
-        {"slide_number": 3, "title": "Details", "purpose": "The details", "layout_type": "bullet_points"},
+        {"slide_number": 3, "title": "Details", "purpose": "The details", "layout_type": "conclusion"},
     ],
 }
 # The two empty content drafts each get one corrective prompt.
@@ -138,6 +138,23 @@ def test_the_context_is_never_part_of_the_api_response(db, pending, five_documen
     p = run(db, pending)
     assert p.context  # it is stored ...
     assert "context" not in PresentationOut.model_validate(p).model_dump()  # ... but never returned
+
+
+def test_outline_repairs_are_visible_in_public_presentation_warnings(db, pending, tmp_path, monkeypatch, scripted_llm):
+    monkeypatch.setattr(runner, "selected_documents", lambda db, notebook, ids: [])
+    monkeypatch.setattr(runner, "render_deck", Mock(return_value="unused.pptx"))
+    outline = {**OUTLINE, "slides": [
+        OUTLINE["slides"][0], OUTLINE["slides"][2],
+        {"slide_number": 4, "title": "Sources", "purpose": "List sources.", "layout_type": "bullet_points"},
+    ]}
+    client = scripted_llm(outline, outline, outline, {"subtitle": "Hi"}, {}, {})
+    use_client(monkeypatch, client)
+    presentation = run(db, pending)
+    assert presentation.status == PresentationStatus.COMPLETED
+    assert [slide["layout_type"] for slide in presentation.deck["slides"]] == ["title", "conclusion"]
+    warnings = PresentationOut.model_validate(presentation).warnings
+    assert any("renderer handles Sources separately" in warning for warning in warnings)
+    assert any("requested minimum was 3" in warning for warning in warnings)
  
  
 def test_regenerating_a_slide_needs_no_extraction_call(db, pending, five_documents, monkeypatch, scripted_llm):

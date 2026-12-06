@@ -21,7 +21,11 @@ The most recent slide-count adjustment reserves a place for Sources when it is e
 
 1. **Choose the material.** Upload documents to a notebook and select the documents to use.
 2. **Describe the presentation.** Set the topic and preferences, including any requested charts or tables.
-3. **Plan the slides.** A local model running through Ollama proposes the order, purpose, and layout of each slide.
+3. **Plan the slides.** A local model running through Ollama uses the extracted document summaries, page-linked facts, and
+   spreadsheet catalog to propose the order, purpose, layout, and source hints for each slide. For charts and tables,
+   the outline can name the spreadsheet, sheet, and columns in a structured data hint.
+   The outline gets up to two corrections. If it still contains problems, the app repairs it and reports the changes in the
+   presentation warnings. A repaired outline can have fewer slides when too few distinct slides remain.
 4. **Write the content.** The model produces slide text, speaker notes, and references. For charts and tables, it selects the spreadsheet, sheet, and columns to use.
 5. **Read the real data and render.** Python calculates chart values and reads table cells from the spreadsheet, then produces an editable PowerPoint file.
 6. **Review and download.** Check warnings and review both visible content and speaker notes before using the presentation.

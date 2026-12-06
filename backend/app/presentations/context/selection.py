@@ -13,7 +13,6 @@ from collections.abc import Sequence
 from app.presentations.context.schemas import ContextFact, PresentationContext
 from app.presentations.context.textnorm import fold
 from app.presentations.schemas.outline import SlideOutlineItem
-from app.presentations.schemas.slide_content import SourceChunk
  
 TOP_K = 5  # facts given to the slide writer for one slide
 WORD = re.compile(r"\w{3,}", re.UNICODE)
@@ -39,16 +38,6 @@ def words(text: str) -> set[str]:
             word = word[:-1]
         found.add(word)
     return found
- 
- 
-def overview_chunks(context: PresentationContext) -> list[SourceChunk]:
-    """What the outline step reads until OUT-05: every document's summary first, then the facts."""
-    summaries = [
-        SourceChunk(chunk_id=f"doc{d.document_id}-summary", document_id=d.document_id, filename=d.filename, text=d.summary)
-        for d in context.documents
-        if d.summary
-    ]
-    return summaries + [fact.as_chunk() for fact in context.facts]
  
  
 def select_facts(context: PresentationContext, item: SlideOutlineItem, top_k: int = TOP_K) -> list[ContextFact]:

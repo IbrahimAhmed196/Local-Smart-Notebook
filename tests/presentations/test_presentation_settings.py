@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from app.core.config import Settings, settings
 from app.llm.ollama_client import OllamaJSONClient
+from app.presentations.context.schemas import PresentationContext
 from app.presentations.outline import generate_outline
 from app.schemas.presentations import PresentationCreate
 
@@ -112,12 +113,12 @@ def test_the_outline_asks_for_the_temperature_and_context_from_settings(scripted
             "target_audience": "A",
             "slides": [
                 {"slide_number": 1, "title": "Intro", "purpose": "p", "layout_type": "title"},
-                {"slide_number": 2, "title": "End", "purpose": "p", "layout_type": "bullet_points"},
+                {"slide_number": 2, "title": "End", "purpose": "Wrap up", "layout_type": "conclusion"},
             ],
         }
     )
     options = PresentationCreate(topic="Sales review", num_slides=3, include_sources_slide=True).model_dump()
-    generate_outline(client, options, chunks=[], data_names=[])
+    generate_outline(client, options, PresentationContext())
     assert client.calls[0]["temperature"] == 0.55 and client.calls[0]["num_ctx"] == 4096
 
 

@@ -458,6 +458,9 @@ def answer(text, **kw):
     return SlideContentDraft(bullets=[Bullet(text=text, source_ids=[])], **kw)
 
 
+FALLBACK = {"bullets": ["Review revenue by group", "Compare the groups on the same basis", "Check the available records"]}
+
+
 def write(client, src):
     return generate_slide_content(item(), presentation_title="Deck", audience="Team", data_files=src, client=client)
 
@@ -473,7 +476,8 @@ def test_chart_warnings_become_slide_warnings_and_the_chart_is_kept(tmp_path):
 
 def test_a_chart_error_drops_the_chart_and_the_warning_carries_the_hint(tmp_path):
     src = small(tmp_path)
-    slide = write(FakeClient.sequence(answer("Revenue", chart=chart(y_columns=["profit"]))), src)
+    draft = answer("Revenue", chart=chart(y_columns=["profit"]))
+    slide = write(FakeClient.sequence(draft, draft, FALLBACK), src)
     assert slide.chart is None and slide.layout_type == "bullet_points"
     assert any(
         w.startswith("Slide 4") and "Chart dropped: Column 'profit' not found" in w and "Copy the column name" in w
@@ -492,12 +496,13 @@ def test_table_warnings_become_slide_warnings_and_a_table_error_drops_the_table(
     )
     assert slide.table is not None and any("longer than" in w for w in slide.warnings)
 
+    draft = answer("Rows", table=table(columns=["k", "nope"]))
     broken = generate_slide_content(
         item("table"),
         presentation_title="Deck",
         audience="Team",
         data_files=src,
-        client=FakeClient.sequence(answer("Rows", table=table(columns=["k", "nope"]))),
+        client=FakeClient.sequence(draft, draft, FALLBACK),
     )
     assert broken.table is None and any("Table dropped: Column 'nope' not found" in w for w in broken.warnings)
 

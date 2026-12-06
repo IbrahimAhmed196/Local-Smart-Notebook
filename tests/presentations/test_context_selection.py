@@ -2,7 +2,7 @@
  
 from app.presentations.context.llm_provider import LlmContextProvider
 from app.presentations.context.schemas import ContextFact, DocumentContext, PresentationContext
-from app.presentations.context.selection import TOP_K, overview_chunks, select_facts, words
+from app.presentations.context.selection import TOP_K, select_facts, words
 from app.presentations.schemas.outline import SlideOutlineItem
 from tests.fake_llm import ScriptedLLMClient
  
@@ -14,12 +14,10 @@ def make_fact(document_id, number, text, page=None, section=None):
     )
  
  
-def make_context(*facts, summaries=None):
+def make_context(*facts):
     documents = {}
     for f in facts:
         documents.setdefault(f.document_id, DocumentContext(document_id=f.document_id, filename=f.filename)).facts.append(f)
-    for document_id, summary in (summaries or {}).items():
-        documents[document_id].summary = summary
     return PresentationContext(topic="t", documents=list(documents.values()))
  
  
@@ -92,19 +90,12 @@ def test_a_document_hint_and_a_page_hint():
  
  
 def test_unknown_hints_are_ignored_not_trusted():
-    # until OUT-05 teaches the model real ids, it may invent hints
     assert ids(select_facts(CONTEXT, slide("Revenue growth", source_hints=["doc9-f9", "nonsense"]))) == ["doc1-f1"]
  
  
 def test_the_section_and_key_points_widen_the_query():
     selected = select_facts(CONTEXT, slide("Next steps", section="People", key_points=["engineers"]))
     assert ids(selected) == ["doc2-f1"]
- 
- 
-def test_the_outline_sees_every_document_summary_first():
-    context = make_context(REVENUE, STAFF, summaries={1: "About sales.", 2: "About people."})
-    chunks = overview_chunks(context)
-    assert [c.chunk_id for c in chunks] == ["doc1-summary", "doc2-summary", "doc1-f1", "doc2-f1"]
  
  
 def test_for_slide_returns_source_chunks_and_never_calls_the_model():

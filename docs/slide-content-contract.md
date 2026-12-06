@@ -22,8 +22,10 @@ deck = generate_presentation_content(
 | cites sources with short ids (`S1`, `S2` ...) | maps them back to the real `chunk_id`s and builds the slide's `citations` list |
 | **names** the file, sheet and columns of a chart or table | reads the real file with pandas and computes every number (`presentations/data/`); the model sees a short description of each column (below) and, after the chart or table is built, the data facts (below), but never a number it could use without a citation |
 
-A wrong chart or table choice (unknown file, sheet or column) is dropped and the slide becomes `bullet_points`; a failed LLM call gives a
-placeholder slide. Either way the deck is still complete, and the reason is written in the slide's `warnings`.
+A chart or table with an invalid data specification gets one correction with the validator's error and the spreadsheet catalog.
+If the revised specification still fails, the writer requests a `bullet_points` slide from the supplied evidence. The slide warning names
+the failed data choice. When the fallback produces no usable content, the slide keeps its title, sets `is_placeholder: true`, and reports
+that it needs attention.
 
 ## Chart and table checks (`check_chart` in `presentations/data/chart_builder.py`, `check_table` in `presentations/data/table_builder.py`)
 *Week 6 presentation edits (DAT-02).* The checks return a `CheckResult`: the chart (or table) plus a list of `Issue(code, severity, message, hint)`

@@ -16,7 +16,7 @@ OUTLINE = {
     "slides": [
         {"slide_number": 1, "title": "Sales review", "purpose": "Open", "layout_type": "title"},
         {"slide_number": 2, "title": "Revenue growth", "purpose": "How revenue changed", "layout_type": "bullet_points"},
-        {"slide_number": 3, "title": "Weather", "purpose": "Rain tomorrow", "layout_type": "bullet_points"},
+        {"slide_number": 3, "title": "Weather", "purpose": "Rain tomorrow", "layout_type": "conclusion"},
     ],
 }
  

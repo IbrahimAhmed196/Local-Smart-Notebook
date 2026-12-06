@@ -1,44 +1,100 @@
-"""Prompt used to generate presentation outlines."""
+"""Build an outline prompt from the extracted context and the spreadsheet catalog."""
 
-# Week 6 presentation edits (OUT-02 / OUT-03 / OUT-04): one line for each layout that needs more than its name.
-# generate_outline() adds only the lines of the layouts it offers. OUT-05 rewrites the rest of this prompt.
+from collections.abc import Sequence
+
+from app.presentations.context.schemas import PresentationContext
+from app.presentations.data import SourceCatalog
+from app.presentations.prompts.slide_content import render_data_files
+from app.presentations.schemas.layouts import DATA_LAYOUTS, SLIDE_LAYOUTS, get_layout
+
+
 LAYOUT_NOTES = {
     "comparison": (
-        '- Use layout_type "comparison" when two things are set side by side (before and after, option A and option B). '
-        "Fill left_title and right_title with the names of the two sides."
+        'Use "comparison" for two sides of the same issue. Name the sides in left_title and right_title.'
+    ),
+    "chart": (
+        'Use "chart" for a trend, category comparison, or share of a total. In data_hint set kind to "chart" and fill '
+        "document_id, sheet, chart_type (bar, line, or pie), x (category or date column), y (value columns), and "
+        "aggregation (sum, mean, count, or none). Use numeric value columns unless aggregation is count."
+    ),
+    "table": (
+        'Use "table" when readers need to see individual records. In data_hint set kind to "table" and fill '
+        "document_id, sheet, columns in display order, and rows when a row count is requested."
     ),
     "stat_highlight": (
-        '- Use layout_type "stat_highlight" for 1 to 4 key figures. The purpose names the figures to show; '
-        "they must come from the documents or the spreadsheets, never from your own estimate."
+        'Use "stat_highlight" for 1 to 4 key figures supported by facts or derived from a cataloged spreadsheet. '
+        "Name the figures in the purpose."
     ),
-    "conclusion": '- The conclusion slide has layout_type "conclusion". Use it once, as the last slide.',
+    "conclusion": 'Use "conclusion" once, as the final slide. Wrap up the main takeaways.',
 }
 
-OUTLINE_PROMPT = """Create the outline of a presentation.
- 
+OUTLINE_PROMPT = """Plan a presentation for this request.
+
 TOPIC: {topic}
 NUMBER OF SLIDES: {count}
 AUDIENCE: {audience}
 STYLE: {style}
- 
+
 RULES:
-- Number outline slides consecutively starting at 1. Slide 1 has layout_type "title".
-- layout_type must be one of: {layouts}.
-- Use at most {deck_title_chars} characters for the deck title and {slide_title_chars} for other slide titles.
-- Give each slide a one-sentence purpose that says what the slide must show.
-- Follow a logical order: introduction, the main points, then a conclusion slide.
-- Write in the same language as the DOCUMENT EXCERPTS.
-- Preserve explicit user requirements in each relevant slide's purpose.
-- For a requested chart, the purpose must specify its chart type, categories, measure, and aggregation.
-- For a requested table, the purpose must specify the requested columns and record count.
-- Use layout_type "chart" for charts; record bar, line, or pie in the purpose.
-- Give each slide a distinct purpose. Avoid repeating the same findings across slides.
-- Do not add a Q&A slide unless the user requests one.
-- The requested outline count already excludes the separately rendered Sources slide. Do not create a Sources slide.
-- Include exactly one concluding slide, as the last outline slide, with layout_type "conclusion".
-- Do not add separate Closing Remarks, Summary, Thank You, or Q&A slides that repeat the conclusion.
-- Give every slide a distinct purpose.
-{layout_notes}{data_note}
-DOCUMENT EXCERPTS:
-{excerpts}
-"""
+- Number slides consecutively from 1. Start with layout_type "title" and order the main points logically.
+  The count excludes the separately rendered Sources slide. Do not include it in the outline.
+- Use these layout_type values: {layouts}. Keep the deck title within {deck_title_chars} characters and other titles
+  within {slide_title_chars}.
+- Give each slide a distinct one-sentence purpose. Preserve explicit requests such as chart type, table columns,
+  row count, filters, and sorting in the relevant purpose.
+- Draw on relevant material across the supplied documents. Fill key_points with short planned points and source_hints
+  with exact fact, document, or page IDs shown in the overview. Leave source_hints empty when no document supports the slide.
+  Use the main language of the sources, or the language of the request if there are no text sources.
+{data_rule}
+LAYOUT GUIDANCE:
+{layout_notes}
+
+CONTEXT OVERVIEW:
+{overview}
+{data_files}"""
+
+DATA_RULE = (
+    "- Use only the listed DATA FILES to plan spreadsheet visuals. Copy the document_id, sheet and column names "
+    "exactly, using one sheet per visual. Use null for a CSV sheet. Name the planned columns and any aggregation "
+    "in the purpose. Leave data_hint null on text-only slides. Python computes the values."
+)
+
+
+def render_context_overview(context: PresentationContext) -> str:
+    """Group verified facts with their document summaries and usable source IDs."""
+    blocks = []
+    for document in context.documents:
+        if document.status != "used" or not (document.summary or document.facts):
+            continue
+        doc_id = f"doc{document.document_id}"
+        lines = [f'[{doc_id}] "{document.filename}"']
+        if document.summary:
+            lines.append(f"  Summary: {document.summary}")
+        for fact in document.facts:
+            page = f" [{doc_id}:p{fact.page}]" if fact.page is not None else ""
+            section = f" ({fact.section})" if fact.section else ""
+            lines.append(f"  [{fact.fact_id}]{page}{section} {fact.text}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks) or "(No document summaries or facts are available.)"
+
+
+def build_outline_prompt(
+    options: dict,
+    count: str,
+    context: PresentationContext,
+    data_catalog: Sequence[SourceCatalog],
+) -> str:
+    layouts = [layout for layout in SLIDE_LAYOUTS if data_catalog or layout not in DATA_LAYOUTS]
+    return OUTLINE_PROMPT.format(
+        topic=options["topic"],
+        count=count,
+        audience=options["audience"],
+        style=options["style"],
+        layouts=", ".join(layouts),
+        deck_title_chars=get_layout("title").max_title_chars,
+        slide_title_chars=get_layout("bullet_points").max_title_chars,
+        data_rule=DATA_RULE if data_catalog else "- There are no usable spreadsheets. Leave data_hint null.",
+        layout_notes="\n".join(f"- {LAYOUT_NOTES[layout]}" for layout in layouts if layout in LAYOUT_NOTES),
+        overview=render_context_overview(context),
+        data_files=render_data_files(data_catalog),
+    )

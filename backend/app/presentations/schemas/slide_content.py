@@ -378,6 +378,7 @@ class SlideContent(BaseModel):
     # where, is decided by the layout registry; the renderer ignores it, with a warning, on any other layout.
     image: Optional[ImageSpec] = None
     citations: List[Citation] = Field(default_factory=list)
+    is_placeholder: bool = False
     warnings: List[str] = Field(default_factory=list, description="Anything the code had to fix or drop")
 
 
@@ -387,3 +388,4 @@ class PresentationContent(BaseModel):
     presentation_title: str
     target_audience: str
     slides: List[SlideContent]
+    warnings: List[str] = Field(default_factory=list, description="Repairs applied to the deck outline")

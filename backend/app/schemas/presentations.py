@@ -85,8 +85,12 @@ class PresentationOut(BaseModel):
     @property
     def warnings(self) -> list[str]:
         """What the context step skipped or dropped, then what the slide writer had to repair or drop."""
-        slides = (self.deck or {}).get("slides", [])
-        return list((self.context or {}).get("warnings", [])) + [w for slide in slides for w in slide.get("warnings", [])]
+        deck = self.deck or {}
+        return [
+            *(self.context or {}).get("warnings", []),
+            *deck.get("warnings", []),
+            *(w for slide in deck.get("slides", []) for w in slide.get("warnings", [])),
+        ]
 
 
 class PresentationOptionsOut(BaseModel):

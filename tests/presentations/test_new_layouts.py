@@ -272,7 +272,7 @@ def test_the_stat_prompt_only_offers_the_spreadsheet_route_when_a_spreadsheet_ex
 
 
 def test_the_outline_prompt_explains_only_the_layouts_that_need_more_than_their_name():
-    assert set(LAYOUT_NOTES) == {"comparison", "stat_highlight", "conclusion"}
+    assert set(LAYOUT_NOTES) == {"comparison", "chart", "table", "stat_highlight", "conclusion"}
 
 
 # ================================================================ REN-02: comparison

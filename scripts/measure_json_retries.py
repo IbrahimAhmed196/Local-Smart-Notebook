@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
 
 from app.llm.ollama_client import OllamaJSONClient  # noqa: E402
+from app.presentations.context.schemas import ContextFact, DocumentContext, PresentationContext  # noqa: E402
+from app.presentations.data import describe_sources  # noqa: E402
 from app.presentations.outline import generate_outline  # noqa: E402
 from app.presentations.slide_content_agent import generate_slide_content  # noqa: E402
 from app.schemas.presentations import PresentationCreate  # noqa: E402
@@ -38,12 +40,29 @@ outline = mock_outline()
 chart_slide = next(item for item in outline.slides if item.layout_type == "chart")
 options = PresentationCreate(topic="Sales review 2025 for the management team", num_slides=6).model_dump()
 
+if args.target == "outline":
+    chunks = mock_chunks(2)
+    report = DocumentContext(
+        document_id=chunks[0].document_id,
+        filename=chunks[0].filename,
+        summary="Sales performance by product and region in 2025.",
+        facts=[
+            ContextFact(
+                fact_id=f"doc{chunk.document_id}-f{number}", document_id=chunk.document_id,
+                filename=chunk.filename, page=chunk.page, text=chunk.text,
+            )
+            for number, chunk in enumerate(chunks, 1)
+        ],
+    )
+    context = PresentationContext(documents=[report])
+    data_catalog = describe_sources([sales_source()])
+
 
 def one_run(client) -> bool:
     """One request; True when it ended without an error."""
     if args.target == "outline":
         try:
-            generate_outline(client, options, mock_chunks(2) + mock_chunks(3), ["sample_sales.csv"])
+            generate_outline(client, options, context, data_catalog)
             return True
         except Exception as exc:  # noqa: BLE001 (any failure counts as a failed run)
             print(f"    run failed: {type(exc).__name__}: {str(exc)[:120]}")

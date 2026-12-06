@@ -5,130 +5,162 @@ from threading import Event
 
 from app.core.config import settings
 from app.llm.base import LlmClient
-from app.presentations.prompts.outline import LAYOUT_NOTES, OUTLINE_PROMPT
-from app.presentations.prompts.slide_content import render_data_files
-
-# Week 6 presentation edits (ARC-06): which layouts need a spreadsheet comes from the layout registry.
-from app.presentations.schemas.layouts import DATA_LAYOUTS, SLIDE_LAYOUTS, get_layout
-from app.presentations.schemas.slide_content import SourceChunk
-from app.presentations.schemas.outline import PresentationOutlineResponse
+from app.llm.cancellation import raise_if_cancelled
+from app.llm.errors import LlmError, LlmInvalidOutputError
+from app.presentations.context.schemas import PresentationContext
+from app.presentations.data import SourceCatalog
+from app.presentations.outline_validation import (
+    data_hint_issue, is_sources_slide, outline_key, source_hint_ids, validate_outline,
+)
+from app.presentations.prompts.outline import build_outline_prompt
+from app.presentations.schemas.layouts import DATA_LAYOUTS, DEFAULT_LAYOUT, find_layout
+from app.presentations.schemas.outline import PresentationOutlineResponse, SlideOutlineItem
 
 
 def generate_outline(
     client: LlmClient,
     options: dict,
-    chunks: Sequence[SourceChunk],
-    data_names: Sequence[str],
-    catalog: Sequence = (),
+    context: PresentationContext,
+    data_catalog: Sequence[SourceCatalog] = (),
     *,
     cancel_event: Event | None = None,
 ) -> PresentationOutlineResponse:
-    """Generate an outline and apply the existing deterministic repairs.
-
-    Week 6 presentation edits (DAT-05): catalog is what describe_sources() returns for the notebook's spreadsheets
-    (row counts, columns, labels, ranges). The outline step sees the same DATA FILES text as the slide writer, so it
-    plans charts and tables around columns that really exist."""
-    layouts = [layout for layout in SLIDE_LAYOUTS if data_names or layout not in DATA_LAYOUTS]
-
-    if data_names:
-        data_note = f"- Use chart or table only to show numbers from: {', '.join(data_names)}."
-        catalog_text = render_data_files(catalog)
-        if catalog_text:  # DAT-05
-            data_note += (
-                "\n- For a chart or table slide, name in its purpose the columns of DATA FILES that it uses."
-                + catalog_text.rstrip("\n")
-            )
-    else:
-        data_note = "- There are no spreadsheets, so do not use chart or table."
-
-    excerpts = (
-        "\n".join(
-            f"- ({chunk.filename}{f', page {chunk.page}' if chunk.page else ''}) {chunk.text[:300]}"
-            for chunk in chunks[:6]
-        )
-        or "(No document text was found. Use the topic only.)"
-    )
-
-    minimum, maximum = _outline_slide_bounds(options)
+    """Ask for a corrected outline twice before repairing the best usable draft."""
+    bounds = minimum, maximum = _outline_slide_bounds(options)
     count = f"exactly {maximum}" if minimum == maximum else f"between {minimum} and {maximum}"
-    layout_notes = "".join(f"{LAYOUT_NOTES[layout]}\n" for layout in layouts if layout in LAYOUT_NOTES)
-    prompt = OUTLINE_PROMPT.format(
-        topic=options["topic"],
-        count=count,
-        audience=options["audience"],
-        style=options["style"],
-        layouts=", ".join(layouts),
-        layout_notes=layout_notes,
-        deck_title_chars=get_layout("title").max_title_chars,
-        slide_title_chars=get_layout("bullet_points").max_title_chars,
-        data_note=data_note,
-        excerpts=excerpts,
-    )
+    prompt = build_outline_prompt(options, count, context, data_catalog)
+    allowed_hints = source_hint_ids(context)
+    best: PresentationOutlineResponse | None = None
+    best_issues: list[str] = []
+    feedback = ""
+    for attempt in range(3):
+        raise_if_cancelled(cancel_event)
+        try:
+            outline = client.generate_json(
+                prompt + feedback, PresentationOutlineResponse,
+                temperature=settings.outline_temperature, num_ctx=settings.presentation_num_ctx,
+                cancel_event=cancel_event,
+            )
+        except LlmError as exc:
+            raise_if_cancelled(cancel_event)
+            if isinstance(exc, LlmInvalidOutputError) and attempt < 2:
+                feedback = _correction([str(exc)])
+                continue
+            if best is None:
+                if not isinstance(exc, LlmInvalidOutputError):
+                    raise
+                best = PresentationOutlineResponse(
+                    presentation_title=options["topic"], target_audience=options["audience"], slides=[],
+                )
+                best_issues = validate_outline(
+                    best, bounds, has_data=bool(data_catalog), data_catalog=data_catalog, allowed_hints=allowed_hints,
+                )
+            best_issues.append(f"The outline correction could not be completed ({exc}).")
+            break
 
-    outline = client.generate_json(
-        prompt,
-        PresentationOutlineResponse,
-        temperature=settings.outline_temperature,
-        num_ctx=settings.presentation_num_ctx,
-        cancel_event=cancel_event,
-    )
+        raise_if_cancelled(cancel_event)
+        issues = validate_outline(
+            outline, bounds, has_data=bool(data_catalog), data_catalog=data_catalog, allowed_hints=allowed_hints,
+        )
+        if best is None or (not outline.slides, len(issues)) <= (not best.slides, len(best_issues)):
+            best, best_issues = outline, issues
+        if not issues:
+            break
+        feedback = _correction(issues)
 
+    assert best is not None
     return clean_outline(
-        outline,
-        options,
-        has_data=bool(data_names),
+        best, options, has_data=bool(data_catalog),
+        data_catalog=data_catalog, allowed_hints=allowed_hints, issues=best_issues,
     )
+
+
+def _correction(issues: list[str]) -> str:
+    return "\n\nOUTLINE CORRECTION\n- " + "\n- ".join(issues) + "\nReturn the entire corrected outline as JSON."
 
 
 def clean_outline(
     outline: PresentationOutlineResponse,
     options: dict,
     has_data: bool,
+    *,
+    data_catalog: Sequence[SourceCatalog] | None = None,
+    allowed_hints: set[str] | None = None,
+    issues: list[str] | None = None,
 ) -> PresentationOutlineResponse:
-    """Repair slide count, numbering, title and spreadsheet-only layouts."""
-    minimum, maximum = _outline_slide_bounds(options)
+    """Keep distinct content and restore the title and conclusion when necessary."""
+    bounds = minimum, maximum = _outline_slide_bounds(options)
+    if issues is None:
+        issues = validate_outline(
+            outline, bounds, has_data=has_data, data_catalog=data_catalog, allowed_hints=allowed_hints,
+        )
+    title = options.get("title") or outline.presentation_title.strip() or options["topic"]
+    slides = [item for item in sorted(outline.slides, key=lambda item: item.slide_number) if not is_sources_slide(item)]
+    opening = slides.pop(0) if slides and slides[0].layout_type != "conclusion" else SlideOutlineItem(
+        slide_number=1, title=title, purpose="Introduce the topic.", layout_type="title",
+    )
+    opening = opening.model_copy(update={
+        "title": title, "layout_type": "title", "data_hint": None, "purpose": opening.purpose.strip() or "Introduce the topic.",
+    })
+    ending = _conclusion(outline, slides, opening)
 
-    slides = sorted(
-        outline.slides,
-        key=lambda slide: slide.slide_number,
-    )[:maximum]
-
-    if not slides:
-        raise ValueError("The model returned an outline without any slides.")
-
-    if len(slides) < minimum:
-        expected = str(minimum) if minimum == maximum else f"{minimum} to {maximum}"
-        raise ValueError(f"Expected {expected} outline slides, received {len(slides)}.")
+    titles = {outline_key(opening.title), outline_key(ending.title)}
+    purposes = {outline_key(opening.purpose), outline_key(ending.purpose)}
+    body = []
+    for slide in slides:
+        if slide.layout_type in ("title", "conclusion"):
+            continue
+        key_title, key_purpose = outline_key(slide.title), outline_key(slide.purpose)
+        if not key_title or not key_purpose or key_title in titles or key_purpose in purposes:
+            continue
+        titles.add(key_title)
+        purposes.add(key_purpose)
+        body.append(slide)
 
     fixed = []
+    for number, slide in enumerate([opening, *body[:maximum - 2], ending], start=1):
+        layout_spec = find_layout(slide.layout_type, selectable_only=True)
+        layout = layout_spec.name if layout_spec else DEFAULT_LAYOUT
+        if layout in DATA_LAYOUTS and not has_data:
+            layout = DEFAULT_LAYOUT
+        hint = slide.data_hint
+        if layout != slide.layout_type or data_hint_issue(slide, data_catalog):
+            hint = None
+        hints = [
+            hint for hint in slide.source_hints if allowed_hints is None or hint.strip().casefold() in allowed_hints
+        ]
+        fixed.append(slide.model_copy(update={
+            "slide_number": number, "layout_type": layout, "data_hint": hint, "source_hints": hints,
+        }))
+    warnings = [f"Outline repair: {issue}" for issue in issues]
+    if not warnings and len(fixed) < len(outline.slides):
+        warnings.append("Outline repair: Removed a duplicate slide after applying the requested title.")
+    if len(fixed) < minimum:
+        warnings.append(f"The outline has {len(fixed)} usable slides after repair. The requested minimum was {minimum}.")
+    return outline.model_copy(update={
+        "presentation_title": title,
+        "target_audience": outline.target_audience or options["audience"],
+        "slides": fixed,
+        "warnings": warnings,
+    })
 
-    for number, slide in enumerate(slides, start=1):
-        layout = (slide.layout_type or "").strip().lower().replace(" ", "_")
 
-        if number == 1:
-            layout = "title"
-        elif layout in DATA_LAYOUTS and not has_data:
-            layout = "bullet_points"
-            slide = slide.model_copy(update={"data_hint": None})  # OUT-01: no spreadsheet, so no data intent
-
-        updates = {
-            "slide_number": number,
-            "layout_type": layout,
-        }
-
-        if number == 1:
-            updates["title"] = options.get("title") or outline.presentation_title
-
-        fixed.append(slide.model_copy(update=updates))
-
-    # OUT-01: model_copy keeps the v2 fields (language, sections) that the repair does not touch.
-    return outline.model_copy(
-        update={
-            "presentation_title": options.get("title") or outline.presentation_title,
-            "target_audience": outline.target_audience or options["audience"],
-            "slides": fixed,
-        }
-    )
+def _conclusion(
+    outline: PresentationOutlineResponse, slides: Sequence[SlideOutlineItem], opening: SlideOutlineItem
+) -> SlideOutlineItem:
+    arabic = (outline.language or "").lower().split("-")[0] == "ar"
+    ending = next((slide for slide in reversed(slides) if slide.layout_type == "conclusion"), None)
+    if ending is None:
+        ending = SlideOutlineItem(slide_number=0, title="", purpose="", layout_type="conclusion")
+    title = ending.title.strip()
+    if not title or outline_key(title) == outline_key(opening.title):
+        title = "الخلاصة" if arabic else "Conclusion"
+        if outline_key(title) == outline_key(opening.title):
+            title = "أهم النتائج" if arabic else "Key Takeaways"
+    purpose = ending.purpose.strip()
+    if not purpose or outline_key(purpose) == outline_key(opening.purpose):
+        purpose = "لخّص النتائج الرئيسية التي تدعمها المصادر." if arabic else "Summarize the main findings from the supplied sources."
+    return ending.model_copy(update={"title": title, "purpose": purpose})
 
 
 def _outline_slide_bounds(options: dict) -> tuple[int, int]:
