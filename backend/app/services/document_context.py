@@ -106,7 +106,9 @@ def read_document(document: Document) -> list[tuple[int | None, str]]:
     if reader is None:
         return []
     try:
-        return reader(file_storage.resolve(document.file_path))
+        from app.services import document_service
+
+        return reader(document_service.get_file_path(document))
     except Exception:
         log.exception("Could not read document %s (%s)", document.id, document.filename)
         return []

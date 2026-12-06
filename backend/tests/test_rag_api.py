@@ -1,5 +1,5 @@
 """
-Integration tests for the RAG API (backend/app/RAG/rag_api.py).
+Integration tests for the RAG API (backend/app/api/rag_api.py).
 
 They use the real embedding model, ChromaDB and Ollama, under a separate
 test user/conversation, and clean up after themselves.
@@ -15,10 +15,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-RAG_DIR = Path(__file__).resolve().parents[1] / "app" / "RAG"
-sys.path.insert(0, str(RAG_DIR))
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
 
-import rag_api  # noqa: E402
+from app.api import rag_api  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SAMPLE_PDF = PROJECT_ROOT / "data" / "uploads" / "Local Smart Notebook project proposal (1).pdf"

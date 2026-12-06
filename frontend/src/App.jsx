@@ -1,12 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as api from './services/api.js'
 import AuthForm from './components/AuthForm.jsx'
 import Sidebar from './components/Sidebar.jsx'
 import ChatWindow from './components/ChatWindow.jsx'
-import DocumentList from './components/DocumentList.jsx'
-import { btnGhost } from './ui.js'
+import SourcesSidebar from './components/SourcesSidebar.jsx'
 
 const DEFAULT_FILTERS = { search: '', sort_by: 'uploaded_at', order: 'desc' }
+const SHEET_EXTS = new Set(['csv', 'xlsx', 'xlsm', 'xls'])
+
+const isSpreadsheetDoc = (d) =>
+  Boolean(d?.stored_in_db || SHEET_EXTS.has((d?.file_type || '').toLowerCase()))
+
+const isRagUsableDoc = (d) =>
+  !isSpreadsheetDoc(d) && (d?.status === 'COMPLETED' || d?.status === 'UPLOADED')
+
+function extractAnalysisFilename(content) {
+  const m = /^Analysis of \*\*(.+?)\*\*/.exec(String(content || ''))
+  return m ? m[1] : null
+}
 
 export default function App() {
   const [authed, setAuthed] = useState(!!api.getToken())
@@ -20,11 +31,16 @@ export default function App() {
   const [activeId, setActiveId] = useState(null)
 
   const [docs, setDocs] = useState(null)
-  const [docTotal, setDocTotal] = useState(0)
   const [docsLoading, setDocsLoading] = useState(false)
   const [docsError, setDocsError] = useState('')
-  const [filters, setFilters] = useState(DEFAULT_FILTERS)
   const [types, setTypes] = useState(null)
+
+  // Multi-file selection state synced strictly to the active chat's own files
+  const [selectedFileIds, setSelectedFileIds] = useState([])
+  const initializedConvRef = useRef(null)
+
+  const [presentations, setPresentations] = useState([])
+  const [infographics, setInfographics] = useState([])
 
   const [conversations, setConversations] = useState([])
   const [convLoading, setConvLoading] = useState(false)
@@ -33,13 +49,13 @@ export default function App() {
   const [msgLoading, setMsgLoading] = useState(false)
   const [chatError, setChatError] = useState('')
   const [sending, setSending] = useState(false)
-  const openSeq = useRef(0) // ignores out-of-date responses when you click quickly
+  const openSeq = useRef(0)
 
   const [notice, setNotice] = useState(null)
-  const [sidebarOpen, setSidebarOpen] = useState(false)
+
   const [uploading, setUploading] = useState(false)
   const [uploadingName, setUploadingName] = useState('')
-  const [selectedDocId, setSelectedDocId] = useState(null)
+  const [uploadStatus, setUploadStatus] = useState(null)
 
   const notify = useCallback((type, text) => {
     setNotice({ type, text })
@@ -48,9 +64,17 @@ export default function App() {
 
   const checkHealth = useCallback(async () => {
     setHealth('checking')
-    try { await api.health(); setHealth('online') } catch { setHealth('offline') }
+    try {
+      await api.health()
+      setHealth('online')
+    } catch {
+      setHealth('offline')
+    }
   }, [])
-  useEffect(() => { checkHealth() }, [checkHealth])
+
+  useEffect(() => {
+    checkHealth()
+  }, [checkHealth])
 
   const logout = useCallback(() => {
     api.clearToken()
@@ -59,22 +83,33 @@ export default function App() {
     setNotebooks([])
     setActiveId(null)
     setDocs(null)
-    setSelectedDocId(null)
+    setSelectedFileIds([])
+    setPresentations([])
+    setInfographics([])
     setConversations([])
     setActiveConv(null)
     setMessages([])
   }, [])
 
-  useEffect(() => { api.setUnauthorizedHandler(() => { logout(); setAuthError('Session expired. Please sign in again.') }) }, [logout])
+  useEffect(() => {
+    api.setUnauthorizedHandler(() => {
+      logout()
+      setAuthError('Session expired. Please sign in again.')
+    })
+  }, [logout])
 
-  // ---- load user, notebooks and supported types once signed in ----
+  // Load user, notebooks, and supported types once signed in
   useEffect(() => {
     if (!authed) return
     let cancelled = false
     ;(async () => {
       setNbLoading(true)
       try {
-        const [me, list, t] = await Promise.all([api.getMe(), api.listNotebooks(), api.getSupportedTypes()])
+        const [me, list, t] = await Promise.all([
+          api.getMe(),
+          api.listNotebooks(),
+          api.getSupportedTypes(),
+        ])
         if (cancelled) return
         setUser(me)
         setNotebooks(list)
@@ -86,38 +121,104 @@ export default function App() {
         if (!cancelled) setNbLoading(false)
       }
     })()
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+    }
   }, [authed, notify])
 
-  // ---- documents ----
-  const loadDocs = useCallback(async () => {
-    if (activeId == null) { setDocs(null); return }
-    setDocsLoading(true)
-    setDocsError('')
-    try {
-      const res = await api.listDocuments(activeId, filters)
-      setDocs(res.items)
-      setDocTotal(res.total)
-      setSelectedDocId((cur) => {
-        if (cur != null && res.items.some((d) => d.id === cur)) return cur
-        return res.items.length === 1 ? res.items[0].id : null
-      })
-    } catch (err) {
-      setDocsError(err.message)
-    } finally {
-      setDocsLoading(false)
-    }
-  }, [activeId, filters])
-  useEffect(() => { loadDocs() }, [loadDocs])
+  const activeConvId = activeConv?.id ?? null
 
-  // ---- conversations of the active notebook ----
+  // Load ONLY documents belonging to the active chat (never shared across chats)
+  const loadDocs = useCallback(
+    async (convIdOverride = undefined, autoAddIds = []) => {
+      const targetConvId = convIdOverride !== undefined ? convIdOverride : activeConvId
+      if (activeId == null || targetConvId == null) {
+        setDocs([])
+        setSelectedFileIds([])
+        initializedConvRef.current = null
+        return
+      }
+      setDocsLoading(true)
+      setDocsError('')
+      try {
+        const res = await api.listDocuments(activeId, {
+          ...DEFAULT_FILTERS,
+          conversationId: targetConvId,
+        })
+        const items = res.items || []
+        setDocs(items)
+        const usableIds = items.filter(isRagUsableDoc).map((d) => d.id)
+        const usableSet = new Set(usableIds)
+
+        setSelectedFileIds((prev) => {
+          if (initializedConvRef.current !== targetConvId) {
+            initializedConvRef.current = targetConvId
+            return usableIds
+          }
+          const kept = prev.filter((id) => usableSet.has(id))
+          const added = autoAddIds.filter((id) => usableSet.has(id) && !kept.includes(id))
+          return [...kept, ...added]
+        })
+      } catch (err) {
+        setDocsError(err.message)
+      } finally {
+        setDocsLoading(false)
+      }
+    },
+    [activeId, activeConvId]
+  )
+
+  useEffect(() => {
+    loadDocs()
+  }, [loadDocs])
+
+  // Load presentations for Studio panel
+  const loadPresentations = useCallback(async () => {
+    if (activeId == null) {
+      setPresentations([])
+      return
+    }
+    try {
+      const list = await api.listPresentations(activeId)
+      setPresentations(Array.isArray(list) ? list : [])
+    } catch {
+      setPresentations([])
+    }
+  }, [activeId])
+
+  useEffect(() => {
+    loadPresentations()
+  }, [loadPresentations])
+
+  // Load saved infographics strictly for the active chat
+  const loadInfographics = useCallback(
+    async (convIdOverride = undefined) => {
+      const targetConvId = convIdOverride !== undefined ? convIdOverride : activeConvId
+      if (activeId == null || targetConvId == null) {
+        setInfographics([])
+        return
+      }
+      try {
+        const list = await api.listInfographics(activeId, targetConvId)
+        setInfographics(Array.isArray(list) ? list : [])
+      } catch {
+        setInfographics([])
+      }
+    },
+    [activeId, activeConvId]
+  )
+
+  useEffect(() => {
+    loadInfographics()
+  }, [loadInfographics])
+
+  // Load conversations of active notebook
   useEffect(() => {
     openSeq.current++
     setActiveConv(null)
     setMessages([])
     setChatError('')
     setConversations([])
-    setSelectedDocId(null)
     if (activeId == null) return
     let cancelled = false
     ;(async () => {
@@ -131,20 +232,23 @@ export default function App() {
         if (!cancelled) setConvLoading(false)
       }
     })()
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+    }
   }, [activeId])
 
   const openConversation = async (id) => {
     const seq = ++openSeq.current
-    setSidebarOpen(false)
     setMsgLoading(true)
     setChatError('')
+    setDocs([])
+    setSelectedFileIds([])
+    initializedConvRef.current = null
     try {
-      const h = await api.getConversationHistory(id) // {conversation, messages}
+      const h = await api.getConversationHistory(id)
       if (seq !== openSeq.current) return
       setActiveConv(h.conversation)
       setMessages(h.messages)
-      
     } catch (err) {
       if (seq === openSeq.current) setChatError(err.message)
     } finally {
@@ -171,16 +275,96 @@ export default function App() {
     openSeq.current++
     setActiveConv(null)
     setMessages([])
+    setDocs([])
+    setSelectedFileIds([])
+    setInfographics([])
+    initializedConvRef.current = null
     setChatError('')
-    setSidebarOpen(false)
   }
 
-  // Sends the question to the AI and shows its answer in the chat.
-  // Resolves to true if the backend stored the question (the input is restored otherwise).
+  // Studio Outputs aggregated from DB-saved infographics, DB presentations, and chat analysis
+  const studioItems = useMemo(() => {
+    const items = []
+    for (const info of infographics) {
+      items.push({
+        key: `info-db-${info.id}`,
+        kind: 'infographic',
+        title: info.title || `Infographic #${info.id}`,
+        subtitle: info.source_filename
+          ? `Source: ${info.source_filename}`
+          : info.created_at
+            ? new Date(info.created_at).toLocaleString()
+            : 'Saved in database',
+        imageUrl: info.image_url,
+      })
+    }
+    for (const p of presentations) {
+      items.push({
+        key: `pres-${p.id}`,
+        kind: 'presentation',
+        title: p.title || `Presentation #${p.id}`,
+        subtitle: p.status === 'COMPLETED' ? 'Slides ready (.pptx)' : `Status: ${p.status}`,
+        status: p.status,
+        presentation: p,
+      })
+    }
+    for (const m of [...messages].reverse()) {
+      if (m.sender === 'user') continue
+      if (m.feature === 'analysis') {
+        const srcName = m.source_filename || extractAnalysisFilename(m.content)
+        const chartUrl = m.image_url || m.imageUrl || null
+        items.push({
+          key: `msg-ana-${m.id}`,
+          kind: 'analysis',
+          title: srcName ? `Analysis · ${srcName}` : `Data Analysis #${m.id}`,
+          subtitle: chartUrl
+            ? `Chart + report · ${new Date(m.timestamp).toLocaleTimeString()}`
+            : new Date(m.timestamp).toLocaleTimeString(),
+          messageId: m.id,
+          imageUrl: chartUrl,
+        })
+      }
+    }
+    return items
+  }, [infographics, presentations, messages])
 
-  // Sends the question and keeps the selected feature with the message.
-  const send = async (text, feature = null) => {
+  const jumpToMessage = (messageId) => {
+    document
+      .getElementById(`chat-msg-${messageId}`)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+
+  // Poll a presentation job until it finishes
+  const waitForPresentation = async (presId) => {
+    for (let i = 0; i < 90; i++) {
+      const p = await api.getPresentation(presId)
+      if (p.status === 'COMPLETED' || p.status === 'FAILED' || p.status === 'CANCELLED') {
+        return p
+      }
+      await new Promise((r) => setTimeout(r, 2000))
+    }
+    return api.getPresentation(presId)
+  }
+
+  // Unified send handler supporting all 4 Mode Pills
+  const send = async (text, { mode = 'chat', singleFileId = null, sheet = null } = {}) => {
     if (sending || activeId == null) return false
+
+    const allDocs = docs || []
+    const usableDocs = allDocs.filter(isRagUsableDoc)
+    const sheetDocs = allDocs.filter(isSpreadsheetDoc)
+
+    if (mode === 'chat' && usableDocs.length === 0 && sheetDocs.length > 0) {
+      setChatError(
+        'Excel and CSV files are saved directly in the database (not RAG). Switch to "📈 Data Analysis" to query your spreadsheet, or upload a .pdf, .docx, or .txt file for RAG Chat.'
+      )
+      return false
+    }
+
+    if (mode === 'chat' && usableDocs.length > 0 && selectedFileIds.length === 0) {
+      setChatError('Select at least one RAG document in the Right Sidebar before asking a question.')
+      return false
+    }
 
     setSending(true)
     setChatError('')
@@ -190,221 +374,197 @@ export default function App() {
 
     try {
       let conv = activeConv
-
       if (!conv) {
-        conv = await api.createConversation(
-          activeId,
-          feature === 'infographic' ? `Infographic: ${text.slice(0, 30)}` : text.slice(0, 40)
-        )
+        const prefix =
+          mode === 'infographic'
+            ? 'Infographic: '
+            : mode === 'presentation'
+              ? 'Presentation: '
+              : mode === 'analysis'
+                ? 'Analysis: '
+                : ''
+        conv = await api.createConversation(activeId, `${prefix}${text}`.slice(0, 48))
         setConversations((l) => [conv, ...l])
         setActiveConv(conv)
       }
 
-      // Keep the original text and selected feature in the frontend state.
       setMessages((m) => [
         ...m,
         {
           id: tempId,
           sender: 'user',
           content: text,
-          feature,
+          feature: mode,
           timestamp: new Date().toISOString(),
           pending: true,
         },
       ])
       shown = true
 
-      if (feature === 'infographic') {
-        let reportInput = text
-        if (text.trim().length < 60 && docs && docs.length > 0) {
-          const matchingDoc =
-            docs.find((d) => text.toLowerCase().includes(d.filename.toLowerCase())) ||
-            docs.find((d) => d.file_type === 'txt') ||
-            docs[0]
-          if (matchingDoc) {
-            try {
-              const docBlob = await api.getDocumentBlob(matchingDoc)
-              reportInput = new File(
-                [docBlob],
-                matchingDoc.filename.endsWith('.txt') ? matchingDoc.filename : `${matchingDoc.filename}.txt`,
-                { type: 'text/plain' }
-              )
-            } catch {
-              reportInput = text
-            }
-          }
-        }
-
-        // Call the backend Infographic API (POST /api/infographic/generate-image)
-        const imageBlob = await api.generateInfographicImage(reportInput, {
-          format: 'png',
-          scale: 2.0,
-        })
-        const imageUrl = URL.createObjectURL(imageBlob)
-
-        let savedUserMsg = null
-        try {
-          savedUserMsg = await api.sendMessage(conv.id, text, 'infographic')
-        } catch {
-          savedUserMsg = {
-            id: tempId,
-            conversation_id: conv.id,
-            sender: 'user',
-            content: text,
-            feature: 'infographic',
-            timestamp: new Date().toISOString(),
-          }
-        }
-
-        const assistantMsg = {
-          id: `infographic-${Date.now()}`,
-          conversation_id: conv.id,
-          sender: 'assistant',
-          content: 'Here is your generated infographic:',
-          feature: 'infographic',
-          imageUrl,
-          image_url: imageUrl,
-          timestamp: new Date().toISOString(),
-        }
-
-        try {
-          await api.sendMessage(conv.id, 'Here is your generated infographic:', 'infographic')
-        } catch {
-          // ignore
-        }
+      // 1) INFOGRAPHIC MODE (generated & saved into the database for THIS chat)
+      if (mode === 'infographic') {
+        const targetDoc = allDocs.find((d) => d.id === singleFileId) || null
+        const res = await api.askAi(
+          conv.id,
+          text,
+          'infographic',
+          targetDoc ? targetDoc.id : null
+        )
+        await loadInfographics(conv.id)
 
         setMessages((m) =>
           m
-            .map((x) => (x.id === tempId ? { ...savedUserMsg, feature: 'infographic' } : x))
-            .concat([assistantMsg])
+            .map((x) =>
+              x.id === tempId
+                ? { ...res.user_message, feature: 'infographic' }
+                : x
+            )
+            .concat(
+              res.assistant_message
+                ? [
+                    {
+                      ...res.assistant_message,
+                      feature: 'infographic',
+                      source_filename: targetDoc?.filename || res.sources?.[0] || null,
+                    },
+                  ]
+                : []
+            )
         )
 
+        if (res.error) setChatError(res.error)
         return true
       }
 
-      // Normal chat or other features -> RAG retrieval by user_id + selectedDocId (file_id)
-      const res = await api.askAi(conv.id, text, feature, selectedDocId)
-      setMessages((m) => {
-        return m
-          .map((x) => {
-            if (x.id === tempId) {
-              return {
-                ...res.user_message,
-                feature: res.user_message.feature ?? feature,
-              }
-            }
-            return x
-          })
+      // 2) PRESENTATION MODE (restricted strictly to THIS chat's documents)
+      if (mode === 'presentation') {
+        const targetDoc = allDocs.find((d) => d.id === singleFileId) || null
+        const chatDocIds = allDocs
+          .filter((d) => ['pdf', 'docx', 'txt'].includes((d.file_type || '').toLowerCase()))
+          .map((d) => d.id)
+        if (!targetDoc && chatDocIds.length === 0) {
+          throw new Error('Upload a .pdf, .docx, or .txt document into this chat first.')
+        }
+        const topicText = text.length >= 3 ? text : `${text} overview`
+        const created = await api.createPresentation(activeId, {
+          topic: topicText.slice(0, 300),
+          documentIds: targetDoc ? [targetDoc.id] : chatDocIds,
+        })
+        const finished = await waitForPresentation(created.id)
+        await loadPresentations()
+
+        if (finished.status === 'FAILED') {
+          throw new Error(finished.error || 'Presentation generation failed.')
+        }
+
+        const savedUserMsg = await api.sendMessage(conv.id, text, 'presentation')
+        const replyText =
+          finished.status === 'COMPLETED'
+            ? `Presentation "${finished.title}" is ready to download (.pptx).`
+            : `Presentation "${finished.title}" started (status: ${finished.status}). Check Studio Outputs on the right.`
+        const savedAssistant = await api.sendMessage(conv.id, replyText, 'presentation')
+
+        setMessages((m) =>
+          m
+            .map((x) => (x.id === tempId ? { ...savedUserMsg, feature: 'presentation' } : x))
+            .concat([
+              {
+                ...savedAssistant,
+                feature: 'presentation',
+                source_filename: targetDoc?.filename || null,
+                presentation: finished,
+              },
+            ])
+        )
+        return true
+      }
+
+      // 3) DATA ANALYSIS MODE (Docker-sandboxed pandas analysis + chart persistence)
+      if (mode === 'analysis') {
+        const targetSheet = allDocs.find((d) => d.id === singleFileId)
+        if (!targetSheet) {
+          throw new Error('Select a .xlsx or .csv spreadsheet first.')
+        }
+
+        const result = await api.analyzeDocument(targetSheet.id, {
+          question: text,
+          sheet: sheet || null,
+          conversationId: conv.id,
+        })
+
+        const sourceLabel = result.sheet
+          ? `${targetSheet.filename} · ${result.sheet}`
+          : targetSheet.filename
+        const chartUrl =
+          result.assistant_message?.image_url ||
+          result.image_url ||
+          (result.plot_png_base64 ? `data:image/png;base64,${result.plot_png_base64}` : null)
+
+        const savedUserMsg =
+          result.user_message || (await api.sendMessage(conv.id, text, 'analysis'))
+        const savedAssistant =
+          result.assistant_message ||
+          (await api.sendMessage(conv.id, result.report_markdown || '', 'analysis'))
+
+        setMessages((m) =>
+          m
+            .map((x) => (x.id === tempId ? { ...savedUserMsg, feature: 'analysis' } : x))
+            .concat([
+              {
+                ...savedAssistant,
+                feature: 'analysis',
+                source_filename: sourceLabel,
+                image_url: chartUrl,
+              },
+            ])
+        )
+        return true
+      }
+
+      // 4) RAG CHAT MODE (connected to all notebook files when all are selected)
+      const allSelected =
+        usableDocs.length > 0 && selectedFileIds.length === usableDocs.length
+      const fileSelection =
+        usableDocs.length === 0 || allSelected ? null : selectedFileIds
+
+      const res = await api.askAi(conv.id, text, 'chat', fileSelection)
+      setMessages((m) =>
+        m
+          .map((x) =>
+            x.id === tempId
+              ? { ...res.user_message, feature: res.user_message.feature ?? 'chat' }
+              : x
+          )
           .concat(
             res.assistant_message
               ? [
                   {
                     ...res.assistant_message,
                     sources: res.sources,
-                    citations:
-                      res.assistant_message.citations?.length
-                        ? res.assistant_message.citations
-                        : (res.citations || []),
+                    citations: res.assistant_message.citations?.length
+                      ? res.assistant_message.citations
+                      : res.citations || [],
                   },
                 ]
               : []
           )
-      })
+      )
 
       if (res.error) setChatError(res.error)
-
       return true
     } catch (err) {
       if (shown) {
         setMessages((m) => m.filter((x) => x.id !== tempId))
       }
-
-      setChatError(err.message)
+      const errMsg = err.code
+        ? `${err.message} (Generated code: ${err.code.split('\n')[0].slice(0, 80)})`
+        : err.message
+      setChatError(errMsg)
       return false
     } finally {
       setSending(false)
     }
   }
-
-  const generateDocInfographic = async (doc) => {
-    if (sending || activeId == null) return
-    setSending(true)
-    setChatError('')
-    const tempId = `pending-${Date.now()}`
-    try {
-      let conv = activeConv
-      if (!conv) {
-        conv = await api.createConversation(activeId, `Infographic: ${doc.filename}`)
-        setConversations((l) => [conv, ...l])
-        setActiveConv(conv)
-      }
-
-      const promptText = `Generate infographic for ${doc.filename}`
-      setMessages((m) => [
-        ...m,
-        {
-          id: tempId,
-          sender: 'user',
-          content: promptText,
-          feature: 'infographic',
-          timestamp: new Date().toISOString(),
-          pending: true,
-        },
-      ])
-
-      const docBlob = await api.getDocumentBlob(doc)
-      const file = new File(
-        [docBlob],
-        doc.filename.endsWith('.txt') ? doc.filename : `${doc.filename}.txt`,
-        { type: 'text/plain' }
-      )
-      const imageBlob = await api.generateInfographicImage(file, { format: 'png', scale: 2.0 })
-      const imageUrl = URL.createObjectURL(imageBlob)
-
-      let savedUserMsg = null
-      try {
-        savedUserMsg = await api.sendMessage(conv.id, promptText, 'infographic')
-      } catch {
-        savedUserMsg = {
-          id: tempId,
-          conversation_id: conv.id,
-          sender: 'user',
-          content: promptText,
-          feature: 'infographic',
-          timestamp: new Date().toISOString(),
-        }
-      }
-
-      const assistantMsg = {
-        id: `infographic-${Date.now()}`,
-        conversation_id: conv.id,
-        sender: 'assistant',
-        content: `Here is the infographic generated from ${doc.filename}:`,
-        feature: 'infographic',
-        imageUrl,
-        image_url: imageUrl,
-        timestamp: new Date().toISOString(),
-      }
-
-      try {
-        await api.sendMessage(conv.id, `Here is the infographic generated from ${doc.filename}:`, 'infographic')
-      } catch {
-        // ignore
-      }
-
-      setMessages((m) =>
-        m
-          .map((x) => (x.id === tempId ? { ...savedUserMsg, feature: 'infographic' } : x))
-          .concat([assistantMsg])
-      )
-    } catch (err) {
-      setMessages((m) => m.filter((x) => x.id !== tempId))
-      setChatError(err.message)
-    } finally {
-      setSending(false)
-    }
-  }
-
 
   const renameConv = async (c) => {
     const title = window.prompt('Rename chat', c.title)?.trim()
@@ -431,7 +591,6 @@ export default function App() {
     }
   }
 
-  // ---- auth ----
   const handleAuth = async (fn, email, password) => {
     setAuthBusy(true)
     setAuthError('')
@@ -446,7 +605,6 @@ export default function App() {
     }
   }
 
-  // ---- notebooks ----
   const createNotebook = async (title) => {
     try {
       const nb = await api.createNotebook(title)
@@ -485,15 +643,15 @@ export default function App() {
     }
   }
 
-  // ---- documents actions ----
-  const replaceDoc = (updated) => setDocs((l) => (l ? l.map((d) => (d.id === updated.id ? updated : d)) : l))
+  const replaceDoc = (updated) =>
+    setDocs((l) => (l ? l.map((d) => (d.id === updated.id ? updated : d)) : l))
 
   const deleteDoc = async (d) => {
     if (!window.confirm(`Delete "${d.filename}"?`)) return
     try {
       await api.deleteDocument(d.id)
-      if (selectedDocId === d.id) setSelectedDocId(null)
-      notify('success', 'Document and its ChromaDB chunks deleted.')
+      setSelectedFileIds((prev) => prev.filter((id) => id !== d.id))
+      notify('success', `"${d.filename}" removed.`)
       loadDocs()
     } catch (err) {
       notify('error', err.message)
@@ -501,128 +659,194 @@ export default function App() {
   }
 
   const reindexDoc = async (d) => {
+    setUploadStatus({ state: 'indexing', text: `Indexing ${d.filename}...` })
     try {
       const fresh = await api.reindexDocument(d.id)
       replaceDoc(fresh)
       if (fresh.status === 'COMPLETED') {
-        setSelectedDocId(fresh.id)
-        notify('success', `Indexed "${fresh.filename}" in ChromaDB.`)
+        setSelectedFileIds((prev) => (prev.includes(fresh.id) ? prev : [...prev, fresh.id]))
+        setUploadStatus({ state: 'ready', text: `${fresh.filename} ready` })
+        setTimeout(() => setUploadStatus(null), 4000)
       } else {
-        notify('error', fresh.error || `"${fresh.filename}" status: ${fresh.status}.`)
+        setUploadStatus({ state: 'error', text: `${fresh.filename} failed` })
       }
     } catch (err) {
+      setUploadStatus({ state: 'error', text: err.message })
       notify('error', err.message)
     }
   }
 
-  const selectDocForChat = (d) => {
-    setSelectedDocId(d.id)
-    notify('success', `Questions will now search "${d.filename}" (File #${d.id}).`)
-  }
-
-  const saveDoc = async (d, patch) => {
-    try {
-      replaceDoc(await api.updateDocument(d.id, patch))
-      notify('success', 'Document updated.')
-      return true
-    } catch (err) {
-      notify('error', err.message)
-      return false
-    }
-  }
-
-  const checkDoc = async (d) => {
-    try {
-      const fresh = await api.getDocument(d.id)
-      replaceDoc(fresh)
-      notify('success', `"${fresh.filename}" status: ${fresh.status}.`)
-    } catch (err) {
-      notify('error', err.message)
-    }
-  }
-
-  // Called by the + button as soon as the user picks file(s) in the system file window.
+  // Auto-Ingest on Upload: creates the chat automatically if in "+ New chat",
+  // and binds every uploaded file strictly to `conv.id` (never shared across chats).
   const uploadFiles = async (files) => {
+    const active = notebooks.find((n) => n.id === activeId)
     if (!active || uploading || !files.length) return
     setUploading(true)
-    let ok = 0
-    let lastIndexedId = null
-    for (const file of files) {
-      setUploadingName(file.name)
-      try {
-        const doc = await api.uploadDocument(active.id, file, '')
-        ok++
-        lastIndexedId = doc.id
-        if (doc.status === 'COMPLETED') {
-          notify('success', `Uploaded & indexed "${doc.filename}" in ChromaDB (File #${doc.id}).`)
-        } else if (doc.status === 'FAILED') {
-          notify('error', `Uploaded "${doc.filename}", but indexing failed: ${doc.error || 'unknown error'}`)
-        } else {
-          notify('success', `Uploaded "${doc.filename}". Status: ${doc.status}.`)
-        }
-      } catch (err) {
-        notify('error', `${file.name}: ${err.message}`)
+    const newlyIndexed = []
+
+    let conv = activeConv
+    try {
+      if (!conv) {
+        const baseTitle = files[0].name.replace(/\.[^.]+$/, '').trim() || 'New chat'
+        conv = await api.createConversation(active.id, baseTitle.slice(0, 48))
+        setConversations((l) => [conv, ...l])
+        setActiveConv(conv)
+        initializedConvRef.current = conv.id
       }
+
+      for (const file of files) {
+        const ext = (file.name.split('.').pop() || '').toLowerCase()
+        const isSheet = SHEET_EXTS.has(ext)
+        setUploadingName(file.name)
+        setUploadStatus({
+          state: 'indexing',
+          text: isSheet ? `Saving ${file.name} in DB...` : `Indexing ${file.name}...`,
+        })
+        try {
+          const doc = await api.uploadDocument(active.id, file, '', conv.id)
+          if (isSpreadsheetDoc(doc)) {
+            setUploadStatus({ state: 'ready', text: `${doc.filename} saved in DB` })
+          } else if (doc.status === 'COMPLETED' || doc.status === 'UPLOADED') {
+            newlyIndexed.push(doc.id)
+            setUploadStatus({ state: 'ready', text: `${doc.filename} ready` })
+          } else if (doc.status === 'FAILED') {
+            setUploadStatus({ state: 'error', text: `${doc.filename} indexing failed` })
+            notify('error', `${doc.filename}: ${doc.error || 'Indexing failed'}`)
+          } else {
+            setUploadStatus({ state: 'ready', text: `${doc.filename} (${doc.status})` })
+          }
+        } catch (err) {
+          setUploadStatus({ state: 'error', text: `${file.name} failed` })
+          notify('error', `${file.name}: ${err.message}`)
+        }
+      }
+    } catch (err) {
+      notify('error', err.message)
+    } finally {
+      setUploading(false)
+      setUploadingName('')
     }
-    setUploading(false)
-    setUploadingName('')
-    if (ok) {
-      await loadDocs()
-      if (lastIndexedId != null) setSelectedDocId(lastIndexedId)
+
+    if (conv) {
+      await loadDocs(conv.id, newlyIndexed)
     }
+    setTimeout(() => {
+      setUploadStatus((cur) => (cur && cur.state !== 'indexing' ? null : cur))
+    }, 4500)
   }
 
   const downloadDoc = async (d) => {
-    try { await api.downloadDocument(d) } catch (err) { notify('error', err.message) }
+    try {
+      await api.downloadDocument(d)
+    } catch (err) {
+      notify('error', err.message)
+    }
+  }
+
+  const handleDownloadPresentation = async (pres) => {
+    try {
+      await api.downloadPresentation(pres)
+    } catch (err) {
+      notify('error', err.message)
+    }
   }
 
   if (!authed) {
-    return <AuthForm busy={authBusy} error={authError}
-      onLogin={(e, p) => handleAuth('login', e, p)} onRegister={(e, p) => handleAuth('register', e, p)} />
+    return (
+      <AuthForm
+        busy={authBusy}
+        error={authError}
+        onLogin={(e, p) => handleAuth('login', e, p)}
+        onRegister={(e, p) => handleAuth('register', e, p)}
+      />
+    )
   }
 
   const active = notebooks.find((n) => n.id === activeId) || null
-  
+  const accept = types ? types.extensions.map((e) => `.${e}`).join(',') : '.pdf,.docx,.txt,.xlsx,.csv'
+
   return (
-    <div className="h-screen flex bg-black text-white">
-      <Sidebar health={health} onCheckHealth={checkHealth}
-        notebooks={notebooks} activeId={activeId} loading={nbLoading} user={user}
-        open={sidebarOpen} onClose={() => setSidebarOpen(false)}
-        onSelect={(id) => { setActiveId(id); setSidebarOpen(false) }}
-        onCreate={createNotebook} onRename={renameNotebook} onDelete={deleteNotebook}
-        conversations={conversations} activeConvId={activeConv?.id ?? null} convLoading={convLoading}
-        onNewChat={newChat} onSelectConv={openConversation} onRenameConv={renameConv} onDeleteConv={deleteConv}
-        onLogout={logout} />
+    <div className="h-screen w-screen flex bg-[#09090B] text-[#F4F4F5] overflow-hidden">
+      {/* Constant Left Sidebar: Notebooks + Chats */}
+      <Sidebar
+        health={health}
+        onCheckHealth={checkHealth}
+        notebooks={notebooks}
+        activeId={activeId}
+        loading={nbLoading}
+        user={user}
+        onSelect={(id) => setActiveId(id)}
+        onCreate={createNotebook}
+        onRename={renameNotebook}
+        onDelete={deleteNotebook}
+        conversations={conversations}
+        activeConvId={activeConv?.id ?? null}
+        convLoading={convLoading}
+        onNewChat={newChat}
+        onSelectConv={openConversation}
+        onRenameConv={renameConv}
+        onDeleteConv={deleteConv}
+        onLogout={logout}
+      />
 
-      <div className="flex-1 min-w-0 flex flex-col">
-        <header className="flex items-center justify-between gap-2 border-b border-mauve-800 bg-black px-3 py-2">
-          <button onClick={() => setSidebarOpen(true)} className={`${btnGhost} md:hidden py-1`}>☰ Menu</button>
-          <span className="hidden md:block text-sm text-mauve-200 truncate">{active ? active.title : 'No notebook selected'}</span>
-        </header>
-
+      {/* Separated Center Chat Workspace (independent vertical scroll inside ChatWindow) */}
+      <main className="flex-1 min-w-0 min-h-0 h-full flex flex-col overflow-hidden bg-[#09090B] p-3 gap-2">
         {notice && (
-          <div role="status" onClick={() => setNotice(null)}
-            className={`mx-4 mt-3 rounded-lg border px-3 py-2 text-sm cursor-pointer ${notice.type === 'error' ? 'border-rose-400 bg-rose-950 text-rose-100' : 'border-mauve-700 bg-mauve-950 text-white'}`}>
-            {notice.type === 'error' ? '✕ ' : '✓ '}{notice.text}
+          <div
+            role="status"
+            onClick={() => setNotice(null)}
+            className={`shrink-0 rounded-xl border px-3.5 py-2 text-xs font-medium cursor-pointer ${
+              notice.type === 'error'
+                ? 'border-red-500/50 bg-red-950/70 text-red-100'
+                : 'border-[#3B82F6]/50 bg-[#14171F] text-white'
+            }`}
+          >
+            {notice.type === 'error' ? '✕ ' : '✓ '}
+            {notice.text}
           </div>
         )}
 
-        <div className="flex-1 min-h-0 flex">
-          <ChatWindow notebook={active} conversation={activeConv} messages={messages}
-            loading={msgLoading} error={chatError} sending={sending} onSend={send} onRefresh={reloadMessages}
-            onUpload={uploadFiles} uploading={uploading} uploadingName={uploadingName}
-            accept={types ? types.extensions.map((e) => `.${e}`).join(',') : undefined}
-            docs={docs} selectedDocId={selectedDocId} onSelectDoc={setSelectedDocId}
-            docCount={docs ? docTotal : null}
-            documents={active && (
-              <DocumentList docs={docs} total={docTotal} loading={docsLoading} error={docsError}
-                filters={filters} onFilters={setFilters}
-                selectedDocId={selectedDocId} onSelectForChat={selectDocForChat} onReindex={reindexDoc}
-                onRefresh={loadDocs} onDownload={downloadDoc} onDelete={deleteDoc} onCheck={checkDoc} onSave={saveDoc}
-                onInfographic={generateDocInfographic} />
-            )} />
-        </div>
-      </div>
+        <ChatWindow
+          notebook={active}
+          conversation={activeConv}
+          messages={messages}
+          loading={msgLoading}
+          error={chatError}
+          sending={sending}
+          onSend={send}
+          onRefresh={reloadMessages}
+          onUpload={uploadFiles}
+          uploading={uploading}
+          uploadStatus={uploadStatus}
+          accept={accept}
+          docs={docs}
+          selectedFileIds={selectedFileIds}
+          onChangeSelectedIds={setSelectedFileIds}
+          onDownloadPresentation={handleDownloadPresentation}
+        />
+      </main>
+
+      {/* Constant Right Sidebar: Chat Sources & Studio */}
+      <SourcesSidebar
+        notebook={active}
+        conversation={activeConv}
+        docs={docs}
+        loading={docsLoading}
+        error={docsError}
+        uploading={uploading}
+        uploadingName={uploadingName}
+        accept={accept}
+        selectedFileIds={selectedFileIds}
+        onChangeSelectedIds={setSelectedFileIds}
+        onUpload={uploadFiles}
+        onReindex={reindexDoc}
+        onDownload={downloadDoc}
+        onDelete={deleteDoc}
+        onRefresh={() => loadDocs()}
+        studioItems={studioItems}
+        onDownloadPresentation={handleDownloadPresentation}
+        onJumpToMessage={jumpToMessage}
+      />
     </div>
   )
 }

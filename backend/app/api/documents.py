@@ -1,3 +1,5 @@
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
@@ -25,17 +27,21 @@ router = APIRouter(
 @router.post("", response_model=DocumentOut, status_code=201, summary="Upload a document")
 def upload_document(
     notebook_id: int = Form(..., description="Notebook that will own the document"),
+    conversation_id: int | None = Form(None, description="Chat that will exclusively own the document"),
     file: UploadFile = File(..., description="PDF, DOCX, TXT, CSV or XLSX"),
     description: str | None = Form(None, max_length=1000),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return service.upload_document(db, current_user, notebook_id, file, description)
+    return service.upload_document(
+        db, current_user, notebook_id, file, description, conversation_id=conversation_id
+    )
 
 
 @router.get("", response_model=DocumentListOut, summary="List my documents")
 def list_documents(
     notebook_id: int | None = None,
+    conversation_id: int | None = Query(None, description="Filter strictly to documents owned by this chat"),
     file_type: str | None = Query(None, description="pdf, docx, txt, csv, xlsx"),
     status: str | None = Query(
         None, description="UPLOADED, QUEUED, PROCESSING, COMPLETED, FAILED"
@@ -54,6 +60,7 @@ def list_documents(
         db,
         current_user,
         notebook_id=notebook_id,
+        conversation_id=conversation_id,
         file_type=file_type,
         status=status,
         search=search,
@@ -99,6 +106,16 @@ def update_document(
 
 @router.get("/{document_id}/download", summary="Download the original file")
 def download_document(document: Document = Depends(get_owned_document)):
+    if (document.file_path or "").startswith("db://") or getattr(document, "file_data", None) is not None:
+        raw = service.get_file_bytes(document)
+        ascii_name = document.filename.encode("ascii", "ignore").decode("ascii") or f"file.{document.file_type}"
+        encoded_name = quote(document.filename)
+        disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{encoded_name}"
+        return Response(
+            content=raw,
+            media_type=document.mime_type or "application/octet-stream",
+            headers={"Content-Disposition": disposition},
+        )
     return FileResponse(
         service.get_file_path(document),
         media_type=document.mime_type or "application/octet-stream",

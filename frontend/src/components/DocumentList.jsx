@@ -2,15 +2,19 @@ import { useState } from 'react'
 import { btnGhost, btnPrimary, errorBox, inputCls } from '../ui.js'
 
 const BADGE = {
-  UPLOADED: 'bg-mauve-900 text-white border border-mauve-700',
-  QUEUED: 'bg-mauve-800 text-white border border-mauve-400',
-  PROCESSING: 'bg-mauve-500 text-white',
-  COMPLETED: 'bg-emerald-950 text-emerald-200 border border-emerald-500/60 font-medium',
-  FAILED: 'bg-rose-950 text-rose-100 border border-rose-400',
+  UPLOADED: 'bg-amber-500/15 text-amber-300 border border-amber-500/40',
+  QUEUED: 'bg-amber-500/15 text-amber-300 border border-amber-500/40',
+  PROCESSING: 'bg-amber-500/15 text-amber-300 border border-amber-500/40',
+  COMPLETED: 'bg-[#2563EB]/20 text-[#3B82F6] border border-[#3B82F6]/50 font-medium',
+  FAILED: 'bg-red-500/15 text-red-300 border border-red-500/40',
 }
 
 const STATUS_LABEL = {
-  COMPLETED: 'INDEXED',
+  UPLOADED: 'Processing',
+  QUEUED: 'Processing',
+  PROCESSING: 'Processing',
+  COMPLETED: 'Indexed',
+  FAILED: 'Failed',
 }
 
 const fmtSize = (b) => (b < 1024 * 1024 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`)
@@ -43,18 +47,22 @@ function DocItem({ d, selected, onSelectForChat, onReindex, onDownload, onDelete
   }
 
   return (
-    <li className={`rounded-lg border p-3 text-sm ${selected ? 'border-mauve-400 bg-mauve-900/40' : 'border-mauve-800 bg-mauve-950'}`}>
+    <li
+      className={`rounded-lg border p-3 text-sm ${
+        selected ? 'border-[#3B82F6] bg-[#2563EB]/12' : 'border-[#262B38] bg-[#161922]'
+      }`}
+    >
       <div className="flex items-start justify-between gap-2">
-        <p className="font-medium break-all">{d.filename}</p>
+        <p className="font-medium text-white break-all">{d.filename}</p>
         <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${BADGE[d.status] || BADGE.UPLOADED}`}>
           {STATUS_LABEL[d.status] || d.status}
         </span>
       </div>
-      <p className="text-xs text-mauve-200 mt-0.5">
-        File #{d.id} · {d.file_type.toUpperCase()} · {fmtSize(d.file_size)} · {new Date(d.uploaded_at).toLocaleString()}
+      <p className="text-xs text-[#9CA3AF] mt-0.5">
+        {d.file_type.toUpperCase()} · {fmtSize(d.file_size)} · {new Date(d.uploaded_at).toLocaleString()}
       </p>
-      {d.description && !editing && <p className="text-xs text-mauve-200 mt-1">{d.description}</p>}
-      {d.error && <p className="text-xs text-rose-300 mt-1">{d.error}</p>}
+      {d.description && !editing && <p className="text-xs text-[#9CA3AF] mt-1">{d.description}</p>}
+      {d.error && <p className="text-xs text-red-300 mt-1">{d.error}</p>}
 
       {editing ? (
         <form onSubmit={save} className="mt-2 space-y-2">
@@ -68,38 +76,24 @@ function DocItem({ d, selected, onSelectForChat, onReindex, onDownload, onDelete
       ) : (
         <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
           {onSelectForChat && (
-            <button
-              type="button"
-              onClick={() => onSelectForChat(d)}
-              className="font-semibold text-white hover:text-mauve-200"
-            >
-              {selected ? '✓ Active in chat' : 'Ask this file'}
+            <button type="button" onClick={() => onSelectForChat(d)} className="font-semibold text-[#3B82F6] hover:text-white">
+              {selected ? '✓ Selected' : 'Select'}
             </button>
           )}
           {onReindex && d.status !== 'COMPLETED' && (
-            <button
-              type="button"
-              disabled={reindexing}
-              onClick={handleReindex}
-              className="font-medium text-emerald-300 hover:text-white disabled:opacity-50"
-            >
-              {reindexing ? 'Indexing…' : 'Index in ChromaDB'}
+            <button type="button" disabled={reindexing} onClick={handleReindex} className="font-medium text-[#3B82F6] hover:text-white disabled:opacity-50">
+              {reindexing ? 'Indexing…' : 'Retry Index'}
             </button>
           )}
-          <button onClick={() => onDownload(d)} className="text-mauve-100 hover:text-white">Download</button>
+          <button onClick={() => onDownload(d)} className="text-[#9CA3AF] hover:text-white">Download</button>
           {onInfographic && (
-            <button
-              type="button"
-              onClick={() => onInfographic(d)}
-              title="Generate infographic from this document"
-              className="font-medium text-mauve-300 hover:text-white"
-            >
-              ▦ Infographic
+            <button type="button" onClick={() => onInfographic(d)} className="font-medium text-[#3B82F6] hover:text-white">
+              🎨 Infographic
             </button>
           )}
-          <button onClick={() => setEditing(true)} className="text-mauve-100 hover:text-white">Edit</button>
-          <button onClick={() => onCheck(d)} className="text-mauve-100 hover:text-white">Check status</button>
-          <button onClick={() => onDelete(d)} className="text-mauve-200 hover:text-white">Delete</button>
+          <button onClick={() => setEditing(true)} className="text-[#9CA3AF] hover:text-white">Edit</button>
+          <button onClick={() => onCheck(d)} className="text-[#9CA3AF] hover:text-white">Check status</button>
+          <button onClick={() => onDelete(d)} className="text-[#9CA3AF] hover:text-red-300">Delete</button>
         </div>
       )}
     </li>
@@ -128,8 +122,8 @@ export default function DocumentList({
   return (
     <div>
       <div className="flex items-center justify-between mb-2">
-        <h3 className="text-sm font-medium">Documents{docs ? ` (${total})` : ''}</h3>
-        <button onClick={onRefresh} disabled={loading} className="text-xs text-mauve-200 hover:text-white disabled:opacity-40">
+        <h3 className="text-sm font-medium text-white">Sources{docs ? ` (${total})` : ''}</h3>
+        <button onClick={onRefresh} disabled={loading} className="text-xs text-[#9CA3AF] hover:text-white disabled:opacity-40">
           {loading ? 'Loading…' : 'Refresh'}
         </button>
       </div>
@@ -138,25 +132,8 @@ export default function DocumentList({
         <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by file name" className={`${inputCls} min-w-0 flex-1 py-1.5`} />
         <button className={`${btnGhost} py-1.5 text-xs`}>Search</button>
       </form>
-      <div className="flex gap-2 mb-3">
-        <select value={filters.sort_by} onChange={(e) => onFilters({ ...filters, sort_by: e.target.value })} className={`${inputCls} py-1.5`} aria-label="Sort by">
-          <option value="uploaded_at">Date</option>
-          <option value="filename">Name</option>
-          <option value="file_size">Size</option>
-          <option value="file_type">Type</option>
-        </select>
-        <select value={filters.order} onChange={(e) => onFilters({ ...filters, order: e.target.value })} className={`${inputCls} py-1.5`} aria-label="Order">
-          <option value="desc">Newest / largest first</option>
-          <option value="asc">Oldest / smallest first</option>
-        </select>
-      </div>
 
       {error && <p className={`${errorBox} mb-2`}>✕ {error}</p>}
-      {docs && docs.length === 0 && !loading && !error && (
-        <p className="text-sm text-mauve-200 border border-dashed border-mauve-700 rounded-lg px-3 py-4 text-center">
-          {filters.search ? 'No documents match this search.' : 'No documents in this notebook yet.'}
-        </p>
-      )}
       <ul className="space-y-2">
         {(docs || []).map((d) => (
           <DocItem
@@ -173,11 +150,6 @@ export default function DocumentList({
           />
         ))}
       </ul>
-      {docs && docs.length > 0 && (
-        <p className="text-xs text-mauve-200 mt-3">
-          INDEXED = chunked, embedded, and stored in ChromaDB. Select a file to restrict RAG retrieval to that file ID.
-        </p>
-      )}
     </div>
   )
 }

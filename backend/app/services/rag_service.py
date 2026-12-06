@@ -72,7 +72,15 @@ def _extractor():
     return _modules["extract"]
 
 
-def scope(user_id: int, notebook_id: int | None = None) -> tuple[str, str | None]:
+def scope(
+    user_id: int,
+    notebook_id: int | None = None,
+    conversation_id: int | None = None,
+) -> tuple[str, str | None]:
+    """Chat-owned documents use `chat_<conversation_id>` so vectors are strictly
+    isolated per chat and never shared across chats in the same notebook."""
+    if conversation_id is not None:
+        return str(user_id), f"chat_{conversation_id}"
     return str(user_id), (str(notebook_id) if notebook_id is not None else None)
 
 
@@ -108,19 +116,32 @@ def _prepare_source(path: Path, file_type: str) -> tuple[Path, Path | None]:
     return md, md
 
 
+NON_RAG_TYPES = ("csv", "xlsx", "xlsm", "xls")
+
+
 def index_document_sync(db: Session, doc: Document) -> Document:
     """Directly extract -> chunk -> embed -> store in ChromaDB during upload."""
+    if (doc.file_type or "").lower().lstrip(".") in NON_RAG_TYPES:
+        return doc
     from app.services import file_storage
 
     with _index_lock:
         _set_status(db, doc, DocumentStatus.PROCESSING, None)
         user_id = doc.notebook.user_id
         notebook_id = doc.notebook_id
+        conversation_id = doc.conversation_id
         source = file_storage.resolve(doc.file_path)
         tmp = None
         try:
             source, tmp = _prepare_source(source, doc.file_type)
-            n_chunks = index_file(source, user_id, notebook_id, doc.id, doc.filename)
+            n_chunks = index_file(
+                source,
+                user_id,
+                notebook_id,
+                doc.id,
+                doc.filename,
+                conversation_id=conversation_id,
+            )
             _set_status(db, doc, DocumentStatus.COMPLETED, None)
             log.info("Document %s ('%s') indexed into ChromaDB (%s chunks)", doc.id, doc.filename, n_chunks)
         except Exception as exc:
@@ -146,27 +167,67 @@ def _index_job(document_id: int) -> None:
         db.close()
 
 
+def recover_interrupted_documents() -> None:
+    """Reset any documents left in PROCESSING/QUEUED after an unexpected server restart
+    back to UPLOADED so they are automatically indexed when queried in any chat."""
+    from app.database.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        stuck = list(
+            db.scalars(
+                select(Document).where(
+                    Document.status.in_([DocumentStatus.PROCESSING, DocumentStatus.QUEUED])
+                )
+            )
+        )
+        for doc in stuck:
+            doc.status = DocumentStatus.UPLOADED
+            doc.error = None
+        if stuck:
+            db.commit()
+            log.info("Reset %s interrupted document(s) to UPLOADED for RAG indexing", len(stuck))
+    except Exception:
+        db.rollback()
+        log.exception("Could not reset interrupted documents on startup")
+    finally:
+        db.close()
+
+
 def ensure_indexed(
     db: Session,
     user_id: int,
     notebook_id: int,
     document_id: int | None = None,
+    document_ids: list[int] | None = None,
+    conversation_id: int | None = None,
 ) -> None:
-    """If any target document was uploaded before RAG was enabled (status == UPLOADED),
-    index it automatically now so retrieval works seamlessly."""
+    """Ensure every target RAG document in this chat (or notebook) is indexed in ChromaDB."""
     stmt = select(Document).where(
         Document.notebook_id == notebook_id,
         Document.status == DocumentStatus.UPLOADED,
+        Document.file_type.notin_(NON_RAG_TYPES),
     )
-    if document_id is not None:
+    if conversation_id is not None:
+        stmt = stmt.where(Document.conversation_id == conversation_id)
+    if document_ids:
+        stmt = stmt.where(Document.id.in_(document_ids))
+    elif document_id is not None:
         stmt = stmt.where(Document.id == document_id)
     unindexed = list(db.scalars(stmt))
     for doc in unindexed:
-        log.info("Auto-indexing previously uploaded document %s ('%s')", doc.id, doc.filename)
+        log.info("Auto-indexing document %s ('%s')", doc.id, doc.filename)
         index_document_sync(db, doc)
 
 
-def index_file(path: Path, user_id: int, notebook_id: int, document_id: int, filename: str) -> int:
+def index_file(
+    path: Path,
+    user_id: int,
+    notebook_id: int,
+    document_id: int,
+    filename: str,
+    conversation_id: int | None = None,
+) -> int:
     """Extract -> chunk -> embed -> store. Replaces any old chunks of this document.
     Returns the number of stored chunks."""
     extract = _extractor()
@@ -177,45 +238,61 @@ def index_file(path: Path, user_id: int, notebook_id: int, document_id: int, fil
     if not chunks:
         raise ValueError("No text could be extracted from the file.")
 
-    uid, nb = scope(user_id, notebook_id)
-    vs.delete_file(uid, nb, str(document_id))  # never leave stale chunks behind
+    uid, scope_key = scope(user_id, notebook_id, conversation_id)
+    vs.delete_file(uid, scope_key, str(document_id))  # never leave stale chunks behind
     vs.index_document(
         user_id=uid,
-        conversation_id=nb,
+        conversation_id=scope_key,
         file_id=str(document_id),
         file_name=filename,
         document_id=path.stem,
         overwrite=True,
     )
-    return count_chunks(user_id, notebook_id, document_id)
+    return count_chunks(user_id, notebook_id, document_id, conversation_id=conversation_id)
 
 
-def count_chunks(user_id: int, notebook_id: int, document_id: int) -> int:
+def count_chunks(
+    user_id: int,
+    notebook_id: int,
+    document_id: int,
+    conversation_id: int | None = None,
+) -> int:
     vs = _rag()["vector_store"]
-    uid, nb = scope(user_id, notebook_id)
+    uid, scope_key = scope(user_id, notebook_id, conversation_id)
     got = vs.collection.get(
-        where={"$and": [{"user_id": uid}, {"conversation_id": nb}, {"file_id": str(document_id)}]},
+        where={"$and": [{"user_id": uid}, {"conversation_id": scope_key}, {"file_id": str(document_id)}]},
         include=[],
     )
     return len(got["ids"])
 
 
-def remove_vectors(user_id: int, notebook_id: int, document_id: int) -> None:
+def remove_vectors(
+    user_id: int,
+    notebook_id: int,
+    document_id: int,
+    conversation_id: int | None = None,
+) -> None:
     vs = _rag()["vector_store"]
-    uid, nb = scope(user_id, notebook_id)
-    vs.delete_file(uid, nb, str(document_id))
+    uid, scope_key = scope(user_id, notebook_id, conversation_id)
+    vs.delete_file(uid, scope_key, str(document_id))
+
+
+def remove_conversation(user_id: int, conversation_id: int) -> None:
+    vs = _rag()["vector_store"]
+    uid, scope_key = scope(user_id, conversation_id=conversation_id)
+    vs.collection.delete(where={"$and": [{"user_id": uid}, {"conversation_id": scope_key}]})
 
 
 def remove_notebook(user_id: int, notebook_id: int) -> None:
     vs = _rag()["vector_store"]
-    uid, nb = scope(user_id, notebook_id)
-    vs.collection.delete(where={"$and": [{"user_id": uid}, {"conversation_id": nb}]})
+    uid = str(user_id)
+    vs.collection.delete(where={"$and": [{"user_id": uid}, {"conversation_id": str(notebook_id)}]})
 
 
 def remove_document(doc: Document, user_id: int) -> None:
     """Delete the document's chunks and its intermediate files (processed/, embeddings/)."""
     try:
-        remove_vectors(user_id, doc.notebook_id, doc.id)
+        remove_vectors(user_id, doc.notebook_id, doc.id, conversation_id=doc.conversation_id)
     except Exception:
         log.exception("Could not remove vectors of document %s", doc.id)
     stem = Path(doc.file_path).stem
@@ -229,17 +306,22 @@ def retrieve(
     question: str,
     user_id: int,
     notebook_id: int | None = None,
+    conversation_id: int | None = None,
     document_id: int | None = None,
+    document_ids: list[int | str] | None = None,
     top_k: int | None = None,
 ):
-    """Retrieve top-k chunks filtered by user_id and optional file_id (document_id) / notebook_id."""
+    """Retrieve top-k chunks filtered by user_id and chat scope (`chat_<conversation_id>`)
+    plus optional file_id / file_ids."""
     rag = _rag()
-    uid, nb = scope(user_id, notebook_id)
+    uid, scope_key = scope(user_id, notebook_id, conversation_id)
+    fids = [str(d) for d in document_ids] if document_ids else None
     return rag["retrieval"].retrieve(
         question,
         user_id=uid,
-        conversation_id=nb,
+        conversation_id=scope_key,
         file_id=str(document_id) if document_id is not None else None,
+        file_ids=fids,
         top_k=top_k or settings.rag_top_k,
     )
 

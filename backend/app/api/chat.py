@@ -110,12 +110,14 @@ def ask_ai(
 ):
     """Save the user's message, answer from ChromaDB RAG chunks filtered by user_id
     and optional file_id (`document_id`), and save the answer with source excerpts."""
+    target_ids = data.normalized_target_ids()
     exchange = chat_service.ask(
         db,
         conversation,
         data.content,
         feature=data.feature or "chat",
         document_id=data.document_id,
+        document_ids=target_ids or None,
     )
     return AskResponse(
         user_message=exchange.user_message,

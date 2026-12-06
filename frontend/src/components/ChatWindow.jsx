@@ -14,126 +14,221 @@ export default function ChatWindow({
   onRefresh,
   onUpload,
   uploading,
-  uploadingName,
+  uploadStatus,
   accept,
   docs,
-  selectedDocId,
-  onSelectDoc,
-  docCount,
-  documents,
+  selectedFileIds,
+  onChangeSelectedIds,
+  onDownloadPresentation,
 }) {
-  const endRef = useRef(null)
-  const [panelOpen, setPanelOpen] = useState(false)
-  useEffect(() => { setPanelOpen(false) }, [notebook?.id])
-  useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }) }, [messages, conversation?.id])
+  const scrollBoxRef = useRef(null)
+  const dragDepth = useRef(0)
+  const [dragging, setDragging] = useState(false)
+  const [showScrollBottom, setShowScrollBottom] = useState(false)
+  const prevMsgCountRef = useRef(0)
+  const prevConvIdRef = useRef(null)
 
-  const selectedDoc = (docs || []).find((d) => d.id === selectedDocId) || null
+  // Auto-scroll ONLY the internal chat scroll container when switching chats or adding a message
+  useEffect(() => {
+    const el = scrollBoxRef.current
+    if (!el) return
+    const convChanged = prevConvIdRef.current !== (conversation?.id ?? null)
+    const msgAdded = messages.length > prevMsgCountRef.current
+    prevConvIdRef.current = conversation?.id ?? null
+    prevMsgCountRef.current = messages.length
+
+    if (convChanged || msgAdded) {
+      el.scrollTo({
+        top: el.scrollHeight,
+        behavior: convChanged ? 'auto' : 'smooth',
+      })
+    }
+  }, [messages.length, conversation?.id])
+
+  const handleScroll = () => {
+    const el = scrollBoxRef.current
+    if (!el) return
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    setShowScrollBottom(distFromBottom > 160)
+  }
+
+  const scrollToBottom = () => {
+    scrollBoxRef.current?.scrollTo({
+      top: scrollBoxRef.current.scrollHeight,
+      behavior: 'smooth',
+    })
+  }
+
+  const scrollToTop = () => {
+    scrollBoxRef.current?.scrollTo({
+      top: 0,
+      behavior: 'smooth',
+    })
+  }
+
+  const handleDragEnter = (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!notebook || uploading) return
+    dragDepth.current += 1
+    if (e.dataTransfer?.types?.includes('Files')) {
+      setDragging(true)
+    }
+  }
+
+  const handleDragLeave = (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    dragDepth.current = Math.max(0, dragDepth.current - 1)
+    if (dragDepth.current === 0) setDragging(false)
+  }
+
+  const handleDragOver = (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+
+  const handleDrop = (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    dragDepth.current = 0
+    setDragging(false)
+    if (!notebook || uploading) return
+    const dropped = Array.from(e.dataTransfer?.files || [])
+    if (dropped.length > 0) {
+      onUpload?.(dropped)
+    }
+  }
 
   return (
-    <section className="flex-1 min-w-0 flex flex-col">
-      <div className="flex-1 overflow-y-auto px-4 py-6">
-        <div className="mx-auto max-w-2xl space-y-3">
-          {!notebook && <p className="text-mauve-200">Select or create a notebook in the sidebar.</p>}
+    <section
+      onDragEnter={handleDragEnter}
+      onDragLeave={handleDragLeave}
+      onDragOver={handleDragOver}
+      onDrop={handleDrop}
+      className="relative flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden rounded-2xl border border-[#1F2430] bg-[#0B0D12] shadow-2xl shadow-black/70"
+    >
+      {/* Drag & Drop Auto-Upload Overlay */}
+      {dragging && notebook && (
+        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#3B82F6] bg-[#09090B]/90 backdrop-blur-sm">
+          <div className="rounded-xl border border-[#262B38] bg-[#161922] px-6 py-4 text-center shadow-2xl">
+            <p className="text-base font-semibold text-white">Drop files to upload &amp; index</p>
+            <p className="mt-1 text-xs text-[#9CA3AF]">
+              .pdf / .docx / .txt indexed into ChromaDB · .xlsx / .csv saved directly in SQLite DB
+            </p>
+          </div>
+        </div>
+      )}
 
-          {notebook && (
-            <div className="flex items-start justify-between gap-3 pb-2">
-              <div className="min-w-0">
-                <h2 className="text-xl font-semibold truncate">{conversation ? conversation.title : notebook.title}</h2>
-                <p className="text-xs text-mauve-200">
-                  {conversation
-                    ? `Chat #${conversation.id} · ${messages.length} message${messages.length === 1 ? '' : 's'} stored on the server`
-                    : `Notebook: ${notebook.title}`}
-                </p>
-              </div>
-              {conversation && (
-                <button onClick={onRefresh} disabled={loading} className={`${btnGhost} shrink-0 py-1 text-xs`}>
-                  {loading ? 'Loading…' : 'Reload'}
-                </button>
-              )}
-            </div>
+      {/* Pinned Top Bar of the Separated Chat Window */}
+      <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[#1F2430] bg-[#111318] px-5 py-3">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-white truncate">
+            {conversation
+              ? conversation.title
+              : notebook
+                ? notebook.title
+                : 'No notebook selected'}
+          </h2>
+          <p className="text-[11px] text-[#9CA3AF] truncate">
+            {conversation
+              ? `Chat #${conversation.id} · ${messages.length} message${messages.length === 1 ? '' : 's'}`
+              : notebook
+                ? `Active notebook: ${notebook.title}`
+                : 'Select or create a notebook on the left'}
+          </p>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {messages.length > 2 && (
+            <button
+              type="button"
+              onClick={scrollToTop}
+              title="Scroll to top of chat"
+              className={`${btnGhost} py-1 px-2.5 text-xs`}
+            >
+              ↑ Top
+            </button>
+          )}
+          {conversation && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={loading}
+              className={`${btnGhost} py-1 px-2.5 text-xs`}
+            >
+              {loading ? 'Loading…' : 'Reload'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Independently Scrollable Message Viewport */}
+      <div
+        ref={scrollBoxRef}
+        onScroll={handleScroll}
+        className="custom-scroll relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-5"
+      >
+        <div className="mx-auto max-w-3xl space-y-3.5 pb-2">
+          {!notebook && (
+            <p className="text-sm text-[#9CA3AF] text-center py-10">
+              Select or create a notebook in the left sidebar to begin.
+            </p>
           )}
 
           {error && <p className={errorBox}>✕ {error}</p>}
 
-          {uploading && (
-            <div className="rounded-xl border border-mauve-600 bg-mauve-950 px-4 py-3 text-xs text-mauve-100 flex items-center gap-2.5">
-              <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-white border-t-transparent" />
-              <span>
-                Uploading, chunking &amp; embedding{' '}
-                <strong className="text-white">{uploadingName || 'document'}</strong> into ChromaDB…
-              </span>
-            </div>
-          )}
-
           {notebook && !conversation && (
-            <p className="text-sm text-mauve-200 border border-dashed border-mauve-700 rounded-xl px-4 py-6 text-center">
-              Upload a file with <strong>+</strong> (it is chunked, embedded, and saved in ChromaDB), then ask a question below.
-            </p>
+            <div className="rounded-2xl border border-dashed border-[#262B38] bg-[#111318]/70 px-6 py-8 text-center">
+              <p className="text-sm font-medium text-white">
+                Upload sources &amp; choose a mode below
+              </p>
+              <p className="mt-1 text-xs text-[#9CA3AF]">
+                Drag &amp; drop files here or click <strong className="text-white">+ Upload Source</strong> on the right — documents (.pdf, .docx, .txt) are indexed into ChromaDB for RAG, while spreadsheets (.xlsx, .csv) are saved directly in the database for Data Analysis.
+              </p>
+            </div>
           )}
 
           {conversation && messages.length === 0 && !loading && (
-            <p className="text-sm text-mauve-200 text-center py-6">No messages yet.</p>
+            <p className="text-sm text-[#9CA3AF] text-center py-8">No messages yet.</p>
           )}
 
-          {messages.map((m) => <MessageBubble key={m.id} message={m} />)}
-          <div ref={endRef} />
+          {messages.map((m) => (
+            <MessageBubble
+              key={m.id}
+              message={m}
+              onDownloadPresentation={onDownloadPresentation}
+            />
+          ))}
         </div>
       </div>
 
-      <div className="relative border-t border-mauve-800 bg-black px-4 py-3">
-        {panelOpen && documents && (
-          <div className="absolute inset-x-4 bottom-full mb-2 mx-auto max-w-2xl max-h-[60vh] overflow-y-auto rounded-2xl border border-mauve-700 bg-black p-4 shadow-lg shadow-black">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="font-semibold text-white"><span className="text-mauve-300">▍</span>Documents</h2>
-              <button type="button" onClick={() => setPanelOpen(false)} aria-label="Close" className="text-mauve-300 hover:text-white">✕</button>
-            </div>
-            {documents}
-          </div>
-        )}
-        <div className="mx-auto max-w-2xl space-y-2">
-          <ChatInput disabled={!notebook} sending={sending} onSend={onSend}
-            onUpload={onUpload} uploading={uploading} accept={accept}
-            placeholder={
-              !notebook
-                ? 'Select a notebook first'
-                : selectedDoc
-                  ? `Ask a question about "${selectedDoc.filename}"… (Enter to send)`
-                  : 'Ask a question about your uploaded documents… (Enter to send)'
-            } />
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {notebook && docs && docs.length > 0 ? (
-              <div className="flex min-w-0 items-center gap-2 text-xs text-mauve-200">
-                <label htmlFor="rag-file-select" className="shrink-0 text-mauve-300">
-                  Target file:
-                </label>
-                <select
-                  id="rag-file-select"
-                  value={selectedDocId ?? ''}
-                  onChange={(e) => onSelectDoc?.(e.target.value ? Number(e.target.value) : null)}
-                  disabled={sending}
-                  className="max-w-xs truncate rounded-md border border-mauve-700 bg-black px-2 py-1 text-xs text-white outline-none focus:border-mauve-300"
-                >
-                  <option value="">All files in notebook ({docs.length})</option>
-                  {docs.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.filename} (#{d.id} · {d.status === 'COMPLETED' ? 'Indexed' : d.status})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : (
-              <span className="text-xs text-mauve-300">
-                {notebook ? 'No files uploaded yet — click + to upload & index a file.' : ''}
-              </span>
-            )}
+      {/* Floating "Jump to Latest" pill when scrolled up */}
+      {showScrollBottom && (
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          className="absolute right-6 bottom-36 z-20 inline-flex items-center gap-1.5 rounded-full border border-[#3B82F6] bg-[#14171F]/95 px-3 py-1.5 text-xs font-semibold text-white shadow-lg shadow-black/60 hover:bg-[#2563EB] transition cursor-pointer"
+        >
+          <span>↓ Latest</span>
+        </button>
+      )}
 
-            {notebook && (
-              <button type="button" onClick={() => setPanelOpen((o) => !o)} aria-expanded={panelOpen}
-                className="shrink-0 rounded-md border border-mauve-700 px-2 py-1 text-xs font-medium text-mauve-100 hover:border-mauve-300 hover:bg-mauve-800">
-                Documents{docCount != null ? ` (${docCount})` : ''}
-              </button>
-            )}
-          </div>
+      {/* Pinned Bottom Smart Prompt Box */}
+      <div className="shrink-0 border-t border-[#1F2430] bg-[#111318]/80 px-4 py-3">
+        <div className="mx-auto max-w-3xl">
+          <ChatInput
+            disabled={!notebook}
+            sending={sending}
+            onSend={onSend}
+            onUpload={onUpload}
+            uploading={uploading}
+            uploadStatus={uploadStatus}
+            accept={accept}
+            docs={docs}
+            selectedFileIds={selectedFileIds}
+            onChangeSelectedIds={onChangeSelectedIds}
+          />
         </div>
       </div>
     </section>

@@ -11,9 +11,17 @@ from app.core.config import settings
 from app.database.models import Document
 
 log = logging.getLogger(__name__)
+NON_RAG_SPREADSHEET_TYPES = frozenset({"csv", "xlsx", "xlsm", "xls"})
 
 
 def on_document_uploaded(db, document: Document) -> None:
+    if (document.file_type or "").lower().lstrip(".") in NON_RAG_SPREADSHEET_TYPES:
+        log.info(
+            "Spreadsheet %s ('%s') stored directly in database (bypassing RAG)",
+            document.id,
+            document.filename,
+        )
+        return
     if not settings.rag_enabled:
         log.info("Document %s uploaded (RAG disabled, not indexed)", document.id)
         return
@@ -28,6 +36,8 @@ def on_document_uploaded(db, document: Document) -> None:
 
 
 def on_document_deleted(document: Document, user_id: int | None = None) -> None:
+    if (document.file_type or "").lower().lstrip(".") in NON_RAG_SPREADSHEET_TYPES:
+        return
     if not settings.rag_enabled or user_id is None:
         return
     from app.services import rag_service

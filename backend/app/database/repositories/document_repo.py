@@ -22,15 +22,36 @@ def get(db: Session, document_id: int) -> Document | None:
     return db.get(Document, document_id)
 
 
-def get_by_hash(db: Session, notebook_id: int, sha256: str) -> Document | None:
-    return db.scalar(
-        select(Document).where(Document.notebook_id == notebook_id, Document.sha256 == sha256)
+def get_by_hash(
+    db: Session,
+    notebook_id: int,
+    sha256: str,
+    conversation_id: int | None = None,
+) -> Document | None:
+    stmt = select(Document).where(
+        Document.notebook_id == notebook_id,
+        Document.sha256 == sha256,
     )
+    if conversation_id is not None:
+        stmt = stmt.where(Document.conversation_id == conversation_id)
+    else:
+        stmt = stmt.where(Document.conversation_id.is_(None))
+    return db.scalar(stmt)
 
 
 def list_documents(
-    db: Session, *, owner_id=None, notebook_id=None, file_type=None, status=None,
-    search=None, sort_by="uploaded_at", order="desc", limit=50, offset=0,
+    db: Session,
+    *,
+    owner_id=None,
+    notebook_id=None,
+    conversation_id=None,
+    file_type=None,
+    status=None,
+    search=None,
+    sort_by="uploaded_at",
+    order="desc",
+    limit=50,
+    offset=0,
 ) -> tuple[list[Document], int]:
     stmt = select(Document)
     if owner_id is not None:  # only documents inside notebooks owned by this user
@@ -39,6 +60,8 @@ def list_documents(
         )
     if notebook_id is not None:
         stmt = stmt.where(Document.notebook_id == notebook_id)
+    if conversation_id is not None:
+        stmt = stmt.where(Document.conversation_id == conversation_id)
     if file_type:
         stmt = stmt.where(Document.file_type == file_type.lower().lstrip("."))
     if status:

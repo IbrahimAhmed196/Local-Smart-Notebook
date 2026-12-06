@@ -62,6 +62,8 @@ def resolve(relative: str) -> Path:
 
 
 def delete(relative: str) -> None:
+    if not relative or relative.startswith("db://"):
+        return
     try:
         resolve(relative).unlink(missing_ok=True)
     except OSError:

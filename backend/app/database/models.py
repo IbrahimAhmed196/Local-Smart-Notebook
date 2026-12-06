@@ -1,5 +1,5 @@
-from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Text, JSON, Boolean, false
-from sqlalchemy.orm import relationship
+from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Text, JSON, Boolean, LargeBinary, false
+from sqlalchemy.orm import deferred, relationship
 from datetime import datetime
 from app.database.database import Base
 
@@ -24,6 +24,7 @@ class Notebook(Base):
     documents = relationship("Document", back_populates="notebook", cascade="all, delete-orphan")
     conversations = relationship("Conversation", back_populates="notebook", cascade="all, delete-orphan")
     presentations = relationship("Presentation", back_populates="notebook", cascade="all, delete-orphan")
+    infographics = relationship("Infographic", back_populates="notebook", cascade="all, delete-orphan")
 
 
 class DocumentStatus:
@@ -43,6 +44,7 @@ class Document(Base):
     file_path = Column(String, nullable=False)
     file_type = Column(String, nullable=False)
     notebook_id = Column(Integer, ForeignKey("notebooks.id"), nullable=False)
+    conversation_id = Column(Integer, ForeignKey("conversations.id", ondelete="CASCADE"), nullable=True, index=True)
     uploaded_at = Column(DateTime, default=datetime.utcnow)
 
     # --- Task 3: document management metadata ---
@@ -53,8 +55,19 @@ class Document(Base):
     description = Column(Text, nullable=True)
     status = Column(String, nullable=False, default="UPLOADED")   # ingestion lifecycle
     error = Column(Text, nullable=True)                           # ingestion error (future)
+    file_data = deferred(Column(LargeBinary, nullable=True))      # raw bytes for DB-stored Excel/CSV files
 
     notebook = relationship("Notebook", back_populates="documents")
+    conversation = relationship("Conversation", back_populates="documents")
+
+    @property
+    def stored_in_db(self) -> bool:
+        return (self.file_path or "").startswith("db://") or (self.file_type or "").lower() in {
+            "csv",
+            "xlsx",
+            "xlsm",
+            "xls",
+        }
 
 class Conversation(Base):
     __tablename__ = "conversations"
@@ -65,6 +78,7 @@ class Conversation(Base):
 
     notebook = relationship("Notebook", back_populates="conversations")
     messages = relationship("Message", back_populates="conversation", cascade="all, delete-orphan")
+    documents = relationship("Document", back_populates="conversation", cascade="all, delete-orphan")
 
 class Message(Base):
     __tablename__ = "messages"
@@ -111,3 +125,21 @@ class Presentation(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
  
     notebook = relationship("Notebook", back_populates="presentations")
+
+
+class Infographic(Base):
+    __tablename__ = "infographics"
+    id = Column(Integer, primary_key=True, index=True)
+    notebook_id = Column(Integer, ForeignKey("notebooks.id"), nullable=False, index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True, index=True)
+    document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
+    source_filename = Column(String, nullable=True)
+    title = Column(String, nullable=False)
+    prompt = Column(Text, nullable=True)
+    plan = Column(JSON, nullable=False)
+    image_data = Column(LargeBinary, nullable=False)
+    mime_type = Column(String, nullable=False, default="image/png")
+    file_path = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    notebook = relationship("Notebook", back_populates="infographics")

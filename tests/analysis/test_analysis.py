@@ -175,3 +175,121 @@ def test_execution_deadline(monkeypatch):
     reply = client.post(f"{prefix}/analyze", files={"file": (sales.name, sales.read_bytes())},
                         data={"question": "Analyze sales"})
     assert reply.status_code == 504, reply.text
+
+
+def test_frontend_document_schema_and_analyze_persists_messages_and_chart(
+    client, login, make_notebook, monkeypatch
+):
+    import base64
+
+    alice = login("alice_analysis@example.com")
+    bob = login("bob_analysis@example.com")
+    nb_id = make_notebook(alice, "Finance NB")
+
+    conv_a = client.post(
+        "/conversations", json={"notebook_id": nb_id, "title": "Sales Analysis"}, headers=alice
+    ).json()
+    conv_b = client.post(
+        "/conversations", json={"notebook_id": nb_id, "title": "Other Chat"}, headers=alice
+    ).json()
+
+    workbook = BytesIO()
+    with pd.ExcelWriter(workbook, engine="openpyxl") as writer:
+        pd.DataFrame({"note": ["intro"]}).to_excel(writer, sheet_name="Summary", index=False)
+        pd.DataFrame({"region": ["North", "South"], "total": [150, 250]}).to_excel(
+            writer, sheet_name="Sales", index=False
+        )
+
+    up = client.post(
+        "/documents",
+        data={"notebook_id": nb_id, "conversation_id": conv_a["id"]},
+        files={
+            "file": (
+                "quarterly.xlsx",
+                workbook.getvalue(),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        headers=alice,
+    )
+    assert up.status_code == 201, up.text
+    doc = up.json()
+
+    # 1) Schema endpoint returns Excel worksheet list + rows/columns for selected sheet
+    sch = client.get(
+        f"{prefix}/documents/{doc['id']}/schema",
+        params={"sheet": "Sales", "conversation_id": conv_a["id"]},
+        headers=alice,
+    )
+    assert sch.status_code == 200, sch.text
+    sch_body = sch.json()
+    assert sch_body["sheets"] == ["Summary", "Sales"]
+    assert sch_body["active_sheet"] == "Sales"
+    assert sch_body["rows"] == 2
+    assert sch_body["columns"] == ["region", "total"]
+    assert "'region'" in sch_body["schema"]
+
+    # Cross-user and cross-chat access is blocked with 404
+    assert (
+        client.get(f"{prefix}/documents/{doc['id']}/schema", headers=bob).status_code == 404
+    )
+    assert (
+        client.get(
+            f"{prefix}/documents/{doc['id']}/schema",
+            params={"conversation_id": conv_b["id"]},
+            headers=alice,
+        ).status_code
+        == 404
+    )
+
+    # 2) Document analyze endpoint stores user + assistant messages and chart PNG artifact
+    fake_png = b"\x89PNG\r\n\x1a\nchart_bytes"
+    fake_b64 = base64.b64encode(fake_png).decode("ascii")
+    code = "result = df.groupby('region')['total'].sum()\nplt.savefig('plot.png')"
+    monkeypatch.setattr(OllamaChatClient, "chat", Mock(return_value=f"```python\n{code}\n```"))
+    monkeypatch.setattr(
+        executor,
+        "execute",
+        Mock(
+            return_value={
+                "result_type": "series",
+                "result": {"name": "total", "index": ["North", "South"], "data": [150, 250]},
+                "plot_png_base64": fake_b64,
+            }
+        ),
+    )
+
+    # Other chat cannot analyze conv_a's private spreadsheet
+    cross = client.post(
+        f"{prefix}/documents/{doc['id']}/analyze",
+        json={"question": "Total by region?", "sheet": "Sales", "conversation_id": conv_b["id"]},
+        headers=alice,
+    )
+    assert cross.status_code == 404
+
+    ana = client.post(
+        f"{prefix}/documents/{doc['id']}/analyze",
+        json={"question": "Plot total by region", "sheet": "Sales", "conversation_id": conv_a["id"]},
+        headers=alice,
+    )
+    assert ana.status_code == 200, ana.text
+    body = ana.json()
+    assert body["sheet"] == "Sales"
+    assert "| Index | total |" in body["report_markdown"]
+    assert "| North | 150 |" in body["report_markdown"]
+    assert "```python" in body["report_markdown"]
+    assert body["image_url"].startswith("/artifacts/")
+    assert body["assistant_message"]["feature"] == "analysis"
+    assert body["assistant_message"]["image_url"] == body["image_url"]
+
+    # Saved chart PNG is served via /artifacts/... and persists in conversation history
+    chart_res = client.get(body["image_url"])
+    assert chart_res.status_code == 200
+    assert chart_res.content == fake_png
+
+    hist = client.get(f"/conversations/{conv_a['id']}", headers=alice).json()
+    assert len(hist["messages"]) == 2
+    assert hist["messages"][0]["feature"] == "analysis"
+    assert hist["messages"][1]["feature"] == "analysis"
+    assert hist["messages"][1]["image_url"] == body["image_url"]
+    assert "| South | 250 |" in hist["messages"][1]["content"]

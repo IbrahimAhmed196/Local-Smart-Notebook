@@ -4,12 +4,12 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.infographic.router import router as infographic_router
-from app.api import analysis, artifacts, auth, chat, documents, projects, presentations, query
+from app.api import analysis, artifacts, auth, chat, documents, projects, presentations, query, rag_api
 from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.logging import setup_logging
 from app.database import models  # noqa: F401  (registers the tables for Alembic)
-from app.services import file_storage
+from app.services import file_storage, rag_service
 from app.presentations import runner as presentation_runner 
 
 import asyncio
@@ -28,6 +28,7 @@ async def lifespan(app: FastAPI):
     setup_logging()
     file_storage.ensure_dirs()  # data/uploads and data/temporary
     presentation_runner.fail_interrupted_jobs()
+    rag_service.recover_interrupted_documents()
     yield
 
 
@@ -55,6 +56,7 @@ app.include_router(projects.router, prefix=settings.api_prefix)
 app.include_router(documents.router, prefix=settings.api_prefix)
 app.include_router(chat.router, prefix=settings.api_prefix)
 app.include_router(query.router, prefix=settings.api_prefix)
+app.include_router(rag_api.router, prefix=settings.api_prefix)
 app.include_router(presentations.router, prefix=settings.api_prefix) 
 if settings.api_prefix:
     app.include_router(artifacts.router, prefix=settings.api_prefix)

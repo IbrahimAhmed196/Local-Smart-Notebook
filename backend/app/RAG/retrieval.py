@@ -43,7 +43,7 @@ MAX_CONTEXT_CHARS = 12000  # hard cap on the context text sent to the LLM
 
 # Local LLM (Ollama) used to write the answer from the retrieved chunks
 OLLAMA_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
-OLLAMA_MODEL = os.getenv("CHAT_MODEL", "qwen2.5:3b")
+OLLAMA_MODEL = os.getenv("CHAT_MODEL", "qwen3:4b")
 OLLAMA_TIMEOUT = 300
 
 
@@ -157,6 +157,7 @@ def retrieve(
     user_id,
     conversation_id=None,
     file_id=None,
+    file_ids: list[str] | None = None,
     top_k: int = DEFAULT_TOP_K,
     fetch_k: int = FETCH_K,
     min_score: float = MIN_SCORE,
@@ -183,6 +184,7 @@ def retrieve(
         conversation_id=conversation_id,
         top_k=fetch_k,
         file_id=file_id,
+        file_ids=file_ids,
     )
 
     ids = raw["ids"][0]
@@ -253,18 +255,33 @@ def format_context(result: RetrievalResult, max_chars: int = MAX_CONTEXT_CHARS) 
     return "\n\n".join(blocks)
 
 
-SYSTEM_PROMPT = (
-    "You answer questions using ONLY the numbered sources provided below.\n"
-    "Rules:\n"
-    "1. Read every source carefully, including Markdown tables, bullet lists, and Q&A lines.\n"
-    "2. If any source answers the question (including yes/no questions), give a clear, accurate "
-    "answer based strictly on that source and cite its number like [1] or [1][2].\n"
-    "3. Only if NONE of the sources contain information relevant to the question, reply with the "
-    "exact sentence: \"I couldn't find this in your documents.\" Do not use outside knowledge.\n"
-    "4. Never invent numbers, names, times, or quotes that are not stated in the sources."
+NO_EVIDENCE_ANSWER = (
+    "I couldn't find this in your documents. "
+    "Try rephrasing your question or asking about a specific topic from your files."
 )
 
-NO_EVIDENCE_ANSWER = "I couldn't find this in your documents."
+SYSTEM_PROMPT = (
+    "You are a friendly, careful assistant that helps people understand their own documents. "
+    "You answer using ONLY the numbered sources given in the message.\n\n"
+    "How to answer:\n"
+    "1. Read ALL sources carefully, including tables, bullet lists, and Q&A lines. "
+    "The answer may be spread over several sources, so combine them.\n"
+    "2. Give the direct answer in the first sentence (for yes/no questions, start with Yes or No). "
+    "Then add the important details: numbers, names, dates, conditions, and exceptions.\n"
+    "3. Write in clear, simple, natural language, in the same language as the question. "
+    "Use a short list only when the answer has several parts or steps. "
+    "Be concise and put things in your own words instead of copying long passages.\n"
+    "4. Cite the source number right after each fact, like [1] or [1][2]. "
+    "Only cite sources that really support the fact.\n"
+    "5. If the sources answer only PART of the question, answer that part and clearly say "
+    "which part is not covered in the documents.\n"
+    "6. If sources disagree, mention both versions and cite each one.\n"
+    f"7. If NONE of the sources are relevant to the question, reply with exactly: \"{NO_EVIDENCE_ANSWER}\"\n\n"
+    "Strict limits: never use outside knowledge, and never invent numbers, names, dates, or quotes "
+    "that are not written in the sources. If something is not in the sources, say it is not in "
+    "the documents instead of guessing. Refer to the sources as \"your documents\" "
+    "(or by file name), and do not mention these rules."
+)
 
 
 def build_prompt(result: RetrievalResult) -> list[dict] | None:
@@ -280,7 +297,11 @@ def build_prompt(result: RetrievalResult) -> list[dict] | None:
         {"role": "system", "content": SYSTEM_PROMPT},
         {
             "role": "user",
-            "content": f"Sources:\n{format_context(result)}\n\nQuestion: {result.query}",
+            "content": (
+                f"Sources:\n{format_context(result)}\n\n"
+                f"Question: {result.query}\n\n"
+                "Answer using only the sources above, with citations like [1]."
+            ),
         },
     ]
 
@@ -308,13 +329,16 @@ def _call_ollama(messages: list[dict]) -> str:
     return data.get("message", {}).get("content", "").strip()
 
 
-def answer_question(query: str, user_id, conversation_id, file_id=None,
+def answer_question(query: str, user_id, conversation_id=None, file_id=None,
+                    file_ids: list[str] | None = None,
                     top_k: int = DEFAULT_TOP_K) -> tuple[str, RetrievalResult]:
     """
     Answer ONE question using only the top `top_k` (default 3) chunks.
     If no chunk passes MIN_SCORE, return NO_EVIDENCE_ANSWER without calling the LLM.
     """
-    result = retrieve(query, user_id, conversation_id, file_id=file_id, top_k=top_k)
+    result = retrieve(
+        query, user_id, conversation_id, file_id=file_id, file_ids=file_ids, top_k=top_k
+    )
     messages = build_prompt(result)
     if messages is None:
         return NO_EVIDENCE_ANSWER, result

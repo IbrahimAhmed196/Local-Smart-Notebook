@@ -10,6 +10,7 @@ class DocumentOut(BaseModel):
 
     id: int
     notebook_id: int
+    conversation_id: int | None = None
     filename: str
     file_type: str
     mime_type: str | None = None
@@ -17,6 +18,7 @@ class DocumentOut(BaseModel):
     sha256: str | None = None
     description: str | None = None
     status: str
+    stored_in_db: bool = False
     error: str | None = None
     uploaded_at: datetime
 

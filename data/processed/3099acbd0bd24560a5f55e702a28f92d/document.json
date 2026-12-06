@@ -1,0 +1,223 @@
+{
+  "schema_name": "DoclingDocument",
+  "version": "1.12.0",
+  "name": "3099acbd0bd24560a5f55e702a28f92d",
+  "origin": {
+    "mimetype": "text/markdown",
+    "binary_hash": 1347808974200180103,
+    "filename": "3099acbd0bd24560a5f55e702a28f92d.md"
+  },
+  "furniture": {
+    "self_ref": "#/furniture",
+    "children": [],
+    "content_layer": "furniture",
+    "name": "_root_",
+    "label": "unspecified"
+  },
+  "body": {
+    "self_ref": "#/body",
+    "children": [
+      {
+        "$ref": "#/texts/0"
+      },
+      {
+        "$ref": "#/texts/1"
+      },
+      {
+        "$ref": "#/texts/2"
+      },
+      {
+        "$ref": "#/texts/3"
+      },
+      {
+        "$ref": "#/texts/4"
+      },
+      {
+        "$ref": "#/groups/0"
+      },
+      {
+        "$ref": "#/texts/10"
+      }
+    ],
+    "content_layer": "body",
+    "name": "_root_",
+    "label": "unspecified"
+  },
+  "groups": [
+    {
+      "self_ref": "#/groups/0",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [
+        {
+          "$ref": "#/texts/5"
+        },
+        {
+          "$ref": "#/texts/6"
+        },
+        {
+          "$ref": "#/texts/7"
+        },
+        {
+          "$ref": "#/texts/8"
+        },
+        {
+          "$ref": "#/texts/9"
+        }
+      ],
+      "content_layer": "body",
+      "name": "list",
+      "label": "list"
+    }
+  ],
+  "texts": [
+    {
+      "self_ref": "#/texts/0",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "CITY TRANSPORT REPORT (2025) Survey: 1,000 residents in a fictional city.",
+      "text": "CITY TRANSPORT REPORT (2025) Survey: 1,000 residents in a fictional city."
+    },
+    {
+      "self_ref": "#/texts/1",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "TRANSPORT MODE: Bus: 320 people (32%) Metro: 280 (28%) Car: 220 (22%) Bicycle: 100 (10%) Walking: 80 (8%)",
+      "text": "TRANSPORT MODE: Bus: 320 people (32%) Metro: 280 (28%) Car: 220 (22%) Bicycle: 100 (10%) Walking: 80 (8%)"
+    },
+    {
+      "self_ref": "#/texts/2",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "AVERAGE ONE-WAY COMMUTE: Bus: 38 minutes Metro: 29 minutes Car: 34 minutes Bicycle: 24 minutes Walking: 18 minutes",
+      "text": "AVERAGE ONE-WAY COMMUTE: Bus: 38 minutes Metro: 29 minutes Car: 34 minutes Bicycle: 24 minutes Walking: 18 minutes"
+    },
+    {
+      "self_ref": "#/texts/3",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "MONTHLY COST PER PERSON: Bus: $30 Metro: $42 Car: $160 Bicycle: $12 Walking: $0",
+      "text": "MONTHLY COST PER PERSON: Bus: $30 Metro: $42 Car: $160 Bicycle: $12 Walking: $0"
+    },
+    {
+      "self_ref": "#/texts/4",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "KEY FINDINGS:",
+      "text": "KEY FINDINGS:"
+    },
+    {
+      "self_ref": "#/texts/5",
+      "parent": {
+        "$ref": "#/groups/0"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "list_item",
+      "prov": [],
+      "orig": "Bus is the most-used transport mode (32%).",
+      "text": "Bus is the most-used transport mode (32%).",
+      "enumerated": true,
+      "marker": "1."
+    },
+    {
+      "self_ref": "#/texts/6",
+      "parent": {
+        "$ref": "#/groups/0"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "list_item",
+      "prov": [],
+      "orig": "Walking is the least expensive option ($0/month).",
+      "text": "Walking is the least expensive option ($0/month).",
+      "enumerated": true,
+      "marker": "2."
+    },
+    {
+      "self_ref": "#/texts/7",
+      "parent": {
+        "$ref": "#/groups/0"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "list_item",
+      "prov": [],
+      "orig": "Walking has the shortest commute (18 minutes), while bus has the longest (38 minutes).",
+      "text": "Walking has the shortest commute (18 minutes), while bus has the longest (38 minutes).",
+      "enumerated": true,
+      "marker": "3."
+    },
+    {
+      "self_ref": "#/texts/8",
+      "parent": {
+        "$ref": "#/groups/0"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "list_item",
+      "prov": [],
+      "orig": "Car users spend the most per month ($160).",
+      "text": "Car users spend the most per month ($160).",
+      "enumerated": true,
+      "marker": "4."
+    },
+    {
+      "self_ref": "#/texts/9",
+      "parent": {
+        "$ref": "#/groups/0"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "list_item",
+      "prov": [],
+      "orig": "Bus and metro together account for 60% of respondents.",
+      "text": "Bus and metro together account for 60% of respondents.",
+      "enumerated": true,
+      "marker": "5."
+    },
+    {
+      "self_ref": "#/texts/10",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "NOTE: Figures are fictional and intended for infographic practice.",
+      "text": "NOTE: Figures are fictional and intended for infographic practice."
+    }
+  ],
+  "pictures": [],
+  "tables": [],
+  "key_value_items": [],
+  "form_items": [],
+  "pages": {}
+}

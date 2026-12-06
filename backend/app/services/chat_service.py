@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.exceptions import NotFoundError
-from app.database.models import Conversation, Document, Message, Notebook, User
+from app.database.models import Conversation, Document, Infographic, Message, Notebook, User
 from app.llm.ollama_client import LlmChatError, OllamaChatClient
 from app.services import document_context
 
@@ -98,7 +98,22 @@ def update_conversation(db: Session, conversation: Conversation, title: str) -> 
 
 
 def delete_conversation(db: Session, conversation: Conversation) -> None:
-    db.delete(conversation)  # its messages go with it (cascade)
+    from app.services import file_storage
+
+    user_id = conversation.notebook.user_id
+    conv_id = conversation.id
+    chat_docs = list(db.scalars(select(Document).where(Document.conversation_id == conv_id)))
+    for d in chat_docs:
+        file_storage.delete(d.file_path)
+        (settings.temp_dir / "db_spreadsheets" / f"doc_{d.id}.{d.file_type}").unlink(missing_ok=True)
+    if settings.rag_enabled:
+        from app.services import rag_service
+
+        try:
+            rag_service.remove_conversation(user_id, conv_id)
+        except Exception:
+            log.exception("Could not remove vectors of conversation %s", conv_id)
+    db.delete(conversation)  # its messages and chat-owned documents go with it (cascade)
     db.commit()
 
 
@@ -189,20 +204,28 @@ def _answer_with_rag(
     db: Session,
     conversation: Conversation,
     question: str,
-    document_id: int | None,
+    target_doc_ids: list[int],
 ) -> tuple[str, list[str], list[dict], bool, float]:
-    """Retrieve top-k chunks by user_id + file_id and generate a grounded answer."""
+    """Retrieve top-k chunks strictly within `conversation.id` (never sharing files across chats)."""
     from app.services import rag_service
 
     user_id = conversation.notebook.user_id
     notebook_id = conversation.notebook_id
+    conv_id = conversation.id
 
-    rag_service.ensure_indexed(db, user_id, notebook_id, document_id)
+    rag_service.ensure_indexed(
+        db,
+        user_id,
+        notebook_id,
+        conversation_id=conv_id,
+        document_ids=target_doc_ids or None,
+    )
     result = rag_service.retrieve(
         question,
         user_id=user_id,
         notebook_id=notebook_id,
-        document_id=document_id,
+        conversation_id=conv_id,
+        document_ids=target_doc_ids or None,
     )
     no_ev = rag_service.no_evidence_answer()
     if not result.has_evidence:
@@ -230,16 +253,33 @@ def ask(
     content: str,
     feature: str = "chat",
     document_id: int | None = None,
+    document_ids: list[int | str] | None = None,
 ) -> Exchange:
     """Store the question, get the model's answer, store that too.
 
     The question is saved even if the model is down: the caller then gets `error` and no
     assistant message, and the user can simply ask again.
     """
-    if document_id is not None:
-        doc = db.get(Document, document_id)
-        if doc is None or doc.notebook_id != conversation.notebook_id:
-            raise NotFoundError("Document not found in this notebook.")
+    raw_targets: list[int | str] = []
+    if document_ids:
+        raw_targets = [d for d in document_ids if d is not None and str(d) != "all"]
+    elif document_id is not None and str(document_id) != "all":
+        raw_targets = [document_id]
+
+    target_ids: list[int] = []
+    for raw_id in raw_targets:
+        if not str(raw_id).isdigit():
+            raise NotFoundError("Document not found in this chat.")
+        did = int(raw_id)
+        doc = db.get(Document, did)
+        if (
+            doc is None
+            or doc.notebook_id != conversation.notebook_id
+            or doc.conversation_id != conversation.id
+        ):
+            raise NotFoundError("Document not found in this chat.")
+        if did not in target_ids:
+            target_ids.append(did)
 
     user_message = add_message(db, conversation, content, USER_SENDER, feature=feature or "chat")
 
@@ -250,14 +290,47 @@ def ask(
             from app.artifacts import manager
 
             report_text = content
-            sources = []
-            if len(content.strip()) < 100:
-                context, doc_sources = document_context.build_context(
-                    db, conversation.notebook_id, content, settings.chat_context_chars
+            sources: list[str] = []
+            source_doc: Document | None = None
+
+            if target_ids:
+                source_doc = db.get(Document, target_ids[0])
+                if source_doc is not None:
+                    doc_chunks = [
+                        document_context.Chunk(source_doc.filename, page, piece)
+                        for page, page_text in document_context.read_document(source_doc)
+                        for piece in document_context._split(page_text)
+                    ]
+                    picked = document_context.pick_chunks(
+                        doc_chunks, content, settings.chat_context_chars
+                    )
+                    doc_text = document_context.format_context(picked)
+                    if doc_text:
+                        report_text = f"Instructions: {content}\n\n{doc_text}"
+                        sources = [source_doc.filename]
+            else:
+                # Only read documents belonging to THIS chat (never share across chats)
+                chat_docs = list(
+                    db.scalars(
+                        select(Document)
+                        .where(Document.conversation_id == conversation.id)
+                        .order_by(Document.uploaded_at.asc(), Document.id.asc())
+                    )
                 )
-                if context:
-                    report_text = context
-                    sources = doc_sources
+                if chat_docs:
+                    doc_chunks = [
+                        document_context.Chunk(d.filename, page, piece)
+                        for d in chat_docs
+                        for page, page_text in document_context.read_document(d)
+                        for piece in document_context._split(page_text)
+                    ]
+                    picked = document_context.pick_chunks(
+                        doc_chunks, content, settings.chat_context_chars
+                    )
+                    doc_text = document_context.format_context(picked)
+                    if doc_text:
+                        report_text = f"Instructions: {content}\n\n{doc_text}"
+                        sources = list(dict.fromkeys(c.filename for c in picked))
 
             plan = generate_infographic_plan(report_text)
             try:
@@ -277,10 +350,31 @@ def ask(
             abs_path.parent.mkdir(parents=True, exist_ok=True)
             abs_path.write_bytes(rendered.content)
 
+            infographic_row = Infographic(
+                notebook_id=conversation.notebook_id,
+                conversation_id=conversation.id,
+                document_id=source_doc.id if source_doc else None,
+                source_filename=source_doc.filename if source_doc else (sources[0] if sources else None),
+                title=(getattr(plan, "title", None) or content[:120]).strip(),
+                prompt=content,
+                plan=plan.model_dump(mode="json") if hasattr(plan, "model_dump") else {},
+                image_data=rendered.content,
+                mime_type=getattr(rendered, "media_type", "image/png") or "image/png",
+                file_path=rel_path,
+            )
+            db.add(infographic_row)
+            db.commit()
+            db.refresh(infographic_row)
+
+            caption = (
+                f'Infographic "{infographic_row.title}" generated from "{infographic_row.source_filename}":'
+                if infographic_row.source_filename
+                else f'Here is your generated infographic ("{infographic_row.title}"):'
+            )
             assistant_message = add_message(
                 db,
                 conversation,
-                "Here is your generated infographic:",
+                caption,
                 ASSISTANT_SENDER,
                 feature="infographic",
                 artifact_path=rel_path,
@@ -294,7 +388,7 @@ def ask(
     try:
         if settings.rag_enabled:
             answer, sources, cites, found, best_score = _answer_with_rag(
-                db, conversation, content, document_id
+                db, conversation, content, target_ids
             )
         else:
             prompt, sources = build_prompt(db, conversation, content, user_message.id)

@@ -56,11 +56,35 @@ class MessageCreate(BaseModel):
 
     content: str = Field(min_length=1, max_length=10000)
     feature: str | None = None
-    document_id: int | None = Field(
+    file_id: str | int | None = Field(
         default=None,
-        validation_alias=AliasChoices("document_id", "file_id"),
+        validation_alias=AliasChoices("file_id", "document_id"),
         description="Optional file/document ID to restrict RAG retrieval to a single file.",
     )
+    file_ids: list[str | int] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("file_ids", "document_ids"),
+        description="Optional list of file/document IDs for multi-file RAG retrieval.",
+    )
+
+    def normalized_target_ids(self) -> list[str]:
+        target_ids: list[str] = []
+        if self.file_ids:
+            target_ids = [
+                str(fid).strip()
+                for fid in self.file_ids
+                if fid is not None and str(fid).strip() not in ("", "all")
+            ]
+        elif self.file_id is not None and str(self.file_id).strip() not in ("", "all"):
+            target_ids = [str(self.file_id).strip()]
+        return list(dict.fromkeys(target_ids))
+
+    @property
+    def document_id(self) -> int | None:
+        ids = self.normalized_target_ids()
+        if len(ids) == 1 and ids[0].isdigit():
+            return int(ids[0])
+        return None
 
     @field_validator("content")
     @classmethod

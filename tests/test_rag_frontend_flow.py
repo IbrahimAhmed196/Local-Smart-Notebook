@@ -47,7 +47,7 @@ def rag_env(monkeypatch, tmp_path):
     monkeypatch.setattr(ret, "collection", col)
     monkeypatch.setattr(ret, "embed_query", _vec)
 
-    def fake_index_file(path, user_id, notebook_id, document_id, filename):
+    def fake_index_file(path, user_id, notebook_id, document_id, filename, conversation_id=None):
         raw = path.read_text(encoding="utf-8", errors="replace").strip()
         paragraphs = [p.strip() for p in raw.split("\n\n") if p.strip()] or [raw]
         chunks = [
@@ -65,11 +65,11 @@ def rag_env(monkeypatch, tmp_path):
             for i, p in enumerate(paragraphs)
         ]
         embeddings = np.stack([_vec(c["text"]) for c in chunks])
-        uid, nb = rag_service.scope(user_id, notebook_id)
-        vs.delete_file(uid, nb, str(document_id))
+        uid, scope_key = rag_service.scope(user_id, notebook_id, conversation_id)
+        vs.delete_file(uid, scope_key, str(document_id))
         vs.store_chunks(
             user_id=uid,
-            conversation_id=nb,
+            conversation_id=scope_key,
             file_id=str(document_id),
             file_name=filename,
             chunks=chunks,
@@ -96,10 +96,13 @@ def rag_env(monkeypatch, tmp_path):
     return SimpleNamespace(collection=col, llm=llm, calls=calls)
 
 
-def _upload_txt(client, headers, nb_id, name, text):
+def _upload_txt(client, headers, nb_id, name, text, conversation_id=None):
+    data = {"notebook_id": nb_id}
+    if conversation_id is not None:
+        data["conversation_id"] = conversation_id
     r = client.post(
         "/documents",
-        data={"notebook_id": nb_id},
+        data=data,
         files={"file": (name, text.encode("utf-8"), "text/plain")},
         headers=headers,
     )
@@ -110,6 +113,10 @@ def _upload_txt(client, headers, nb_id, name, text):
 def test_upload_indexes_into_chroma_and_chat_returns_answer_and_excerpt(
     client, auth, notebook_id, rag_env
 ):
+    conv = client.post(
+        "/conversations", json={"notebook_id": notebook_id, "title": "RAG chat"}, headers=auth
+    ).json()
+
     doc = _upload_txt(
         client,
         auth,
@@ -117,14 +124,12 @@ def test_upload_indexes_into_chroma_and_chat_returns_answer_and_excerpt(
         "library_rules.txt",
         "All enrolled students may borrow up to five books at a time.\n\n"
         "The overdue fine is 2 credits per day.",
+        conversation_id=conv["id"],
     )
-    # 1) Directly chunked, embedded, and stored in ChromaDB on upload
+    # 1) Directly chunked, embedded, and stored in ChromaDB on upload (scoped to conv["id"])
     assert doc["status"] == "COMPLETED"
+    assert doc["conversation_id"] == conv["id"]
     assert rag_env.collection.count() == 2
-
-    conv = client.post(
-        "/conversations", json={"notebook_id": notebook_id, "title": "RAG chat"}, headers=auth
-    ).json()
 
     # 2) Ask targeting this file_id -> returns answer + exact passage from the file
     r = client.post(
@@ -156,12 +161,17 @@ def test_upload_indexes_into_chroma_and_chat_returns_answer_and_excerpt(
 def test_unrelated_question_returns_not_found_without_calling_llm(
     client, auth, notebook_id, rag_env
 ):
-    doc = _upload_txt(
-        client, auth, notebook_id, "policy.txt", "Students may borrow up to five books."
-    )
     conv = client.post(
         "/conversations", json={"notebook_id": notebook_id, "title": "Off-topic"}, headers=auth
     ).json()
+    doc = _upload_txt(
+        client,
+        auth,
+        notebook_id,
+        "policy.txt",
+        "Students may borrow up to five books.",
+        conversation_id=conv["id"],
+    )
 
     r = client.post(
         f"/conversations/{conv['id']}/ask",
@@ -185,19 +195,37 @@ def test_retrieval_filters_by_file_id_and_user_id(
     alice_nb = make_notebook(alice, "Alice NB")
     bob_nb = make_notebook(bob, "Bob NB")
 
-    doc_library = _upload_txt(
-        client, alice, alice_nb, "library.txt", "Students may borrow up to five books."
-    )
-    doc_fines = _upload_txt(
-        client, alice, alice_nb, "fines.txt", "The overdue fine is 2 credits per book."
-    )
-    _upload_txt(
-        client, bob, bob_nb, "bob_secret.txt", "Bob secret borrow policy is twenty books."
-    )
-
     conv = client.post(
         "/conversations", json={"notebook_id": alice_nb, "title": "Scoped"}, headers=alice
     ).json()
+    bob_conv = client.post(
+        "/conversations", json={"notebook_id": bob_nb, "title": "Bob Chat"}, headers=bob
+    ).json()
+
+    doc_library = _upload_txt(
+        client,
+        alice,
+        alice_nb,
+        "library.txt",
+        "Students may borrow up to five books.",
+        conversation_id=conv["id"],
+    )
+    doc_fines = _upload_txt(
+        client,
+        alice,
+        alice_nb,
+        "fines.txt",
+        "The overdue fine is 2 credits per book.",
+        conversation_id=conv["id"],
+    )
+    _upload_txt(
+        client,
+        bob,
+        bob_nb,
+        "bob_secret.txt",
+        "Bob secret borrow policy is twenty books.",
+        conversation_id=bob_conv["id"],
+    )
 
     # Asking about 'borrow' while scoping to doc_fines finds NO evidence in doc_fines
     r_wrong_file = client.post(
@@ -249,3 +277,202 @@ def test_direct_query_endpoint_and_delete_removes_vectors(
     del_res = client.delete(f"/documents/{doc['id']}", headers=auth)
     assert del_res.status_code == 204
     assert rag_env.collection.count() == 0
+
+
+def test_multifile_file_ids_selection_and_all_files_fallback(
+    client, auth, notebook_id, rag_env
+):
+    conv = client.post(
+        "/conversations", json={"notebook_id": notebook_id, "title": "Multi-file"}, headers=auth
+    ).json()
+
+    doc1 = _upload_txt(
+        client, auth, notebook_id, "one.txt", "Students may borrow five books.", conversation_id=conv["id"]
+    )
+    doc2 = _upload_txt(
+        client, auth, notebook_id, "two.txt", "The overdue fine is 2 credits.", conversation_id=conv["id"]
+    )
+    doc3 = _upload_txt(
+        client, auth, notebook_id, "three.txt", "Study room reservations open early.", conversation_id=conv["id"]
+    )
+
+    # Selecting [doc1, doc2] via file_ids ($in) excludes doc3 ('room')
+    r_excluded = client.post(
+        f"/conversations/{conv['id']}/ask",
+        json={"content": "When do room reservations open?", "file_ids": [str(doc1["id"]), str(doc2["id"])]},
+        headers=auth,
+    ).json()
+    assert r_excluded["found"] is False
+
+    # Selecting [doc2, doc3] via file_ids ($in) includes doc3 ('room')
+    rag_env.llm.next_answer = "Study room reservations open early [1]."
+    r_included = client.post(
+        f"/conversations/{conv['id']}/ask",
+        json={"content": "When do room reservations open?", "file_ids": [str(doc2["id"]), str(doc3["id"])]},
+        headers=auth,
+    ).json()
+    assert r_included["found"] is True
+    assert [c["filename"] for c in r_included["citations"]] == ["three.txt"]
+
+    # Passing file_id="all" (or empty) searches across all files owned by THIS chat only
+    r_all = client.post(
+        f"/conversations/{conv['id']}/ask",
+        json={"content": "When do room reservations open?", "file_id": "all"},
+        headers=auth,
+    ).json()
+    assert r_all["found"] is True
+    assert [c["filename"] for c in r_all["citations"]] == ["three.txt"]
+
+
+def test_files_are_strictly_isolated_per_chat_and_cannot_be_shared(
+    client, auth, notebook_id, rag_env
+):
+    conv_a = client.post(
+        "/conversations", json={"notebook_id": notebook_id, "title": "Chat A"}, headers=auth
+    ).json()
+    conv_b = client.post(
+        "/conversations", json={"notebook_id": notebook_id, "title": "Chat B"}, headers=auth
+    ).json()
+
+    shared_text = "The overdue fine is 2 credits per day."
+    doc_a = _upload_txt(
+        client, auth, notebook_id, "fines_a.txt", shared_text, conversation_id=conv_a["id"]
+    )
+
+    # 1) Listing documents for Chat B returns 0 files (Chat A's file is NOT visible in Chat B)
+    list_a = client.get(
+        "/documents", params={"notebook_id": notebook_id, "conversation_id": conv_a["id"]}, headers=auth
+    ).json()
+    list_b = client.get(
+        "/documents", params={"notebook_id": notebook_id, "conversation_id": conv_b["id"]}, headers=auth
+    ).json()
+    assert [d["id"] for d in list_a["items"]] == [doc_a["id"]]
+    assert list_b["items"] == []
+
+    # 2) Asking in Chat B cannot retrieve Chat A's chunks
+    r_b_empty = client.post(
+        f"/conversations/{conv_b['id']}/ask",
+        json={"content": "What is the overdue fine?"},
+        headers=auth,
+    ).json()
+    assert r_b_empty["found"] is False
+    assert r_b_empty["citations"] == []
+
+    # 3) Explicitly passing Chat A's file_id or file_ids to Chat B is rejected with 404
+    r_steal_single = client.post(
+        f"/conversations/{conv_b['id']}/ask",
+        json={"content": "What is the overdue fine?", "file_id": doc_a["id"]},
+        headers=auth,
+    )
+    assert r_steal_single.status_code == 404
+
+    r_steal_multi = client.post(
+        f"/conversations/{conv_b['id']}/ask",
+        json={"content": "What is the overdue fine?", "file_ids": [str(doc_a["id"])]},
+        headers=auth,
+    )
+    assert r_steal_multi.status_code == 404
+
+    # 4) Uploading the exact same file bytes into Chat B succeeds (no cross-chat 409),
+    #    while re-uploading duplicate bytes within Chat B still returns 409.
+    doc_b = _upload_txt(
+        client, auth, notebook_id, "fines_b.txt", shared_text, conversation_id=conv_b["id"]
+    )
+    assert doc_b["id"] != doc_a["id"]
+    assert doc_b["conversation_id"] == conv_b["id"]
+
+    dup_b = client.post(
+        "/documents",
+        data={"notebook_id": notebook_id, "conversation_id": conv_b["id"]},
+        files={"file": ("fines_b_dup.txt", shared_text.encode("utf-8"), "text/plain")},
+        headers=auth,
+    )
+    assert dup_b.status_code == 409
+
+    # 5) Combining files from Chat A and Chat B on /query/ask is rejected with 404
+    r_mix = client.post(
+        "/query/ask",
+        json={"question": "fine?", "file_ids": [str(doc_a["id"]), str(doc_b["id"])]},
+        headers=auth,
+    )
+    assert r_mix.status_code == 404
+
+    # 6) Deleting Chat A removes Chat A's documents & vectors while leaving Chat B intact
+    assert rag_env.collection.count() == 2
+    del_a = client.delete(f"/conversations/{conv_a['id']}", headers=auth)
+    assert del_a.status_code == 204
+    assert rag_env.collection.count() == 1
+
+    rag_env.llm.next_answer = "The overdue fine is 2 credits per day [1]."
+    r_b_after = client.post(
+        f"/conversations/{conv_b['id']}/ask",
+        json={"content": "What is the overdue fine?"},
+        headers=auth,
+    ).json()
+    assert r_b_after["found"] is True
+    assert [c["filename"] for c in r_b_after["citations"]] == ["fines_b.txt"]
+
+
+def test_excel_and_csv_saved_in_database_and_never_enter_rag(
+    client, db, auth, notebook_id, rag_env
+):
+    from app.database.models import Document
+    from tests.samples import SAMPLES
+
+    conv = client.post(
+        "/conversations", json={"notebook_id": notebook_id, "title": "Sheets Chat"}, headers=auth
+    ).json()
+
+    csv_bytes, csv_mime = SAMPLES["data.csv"]
+    xlsx_bytes, xlsx_mime = SAMPLES["sheet.xlsx"]
+
+    r_csv = client.post(
+        "/documents",
+        data={"notebook_id": notebook_id, "conversation_id": conv["id"]},
+        files={"file": ("borrow_fine_data.csv", csv_bytes, csv_mime)},
+        headers=auth,
+    )
+    assert r_csv.status_code == 201, r_csv.text
+    csv_doc = r_csv.json()
+
+    r_xlsx = client.post(
+        "/documents",
+        data={"notebook_id": notebook_id, "conversation_id": conv["id"]},
+        files={"file": ("borrow_fine_sheet.xlsx", xlsx_bytes, xlsx_mime)},
+        headers=auth,
+    )
+    assert r_xlsx.status_code == 201, r_xlsx.text
+    xlsx_doc = r_xlsx.json()
+
+    # 1) Saved directly in SQLite (`documents.file_data`), NOT on disk in `uploads/`, and NOT in ChromaDB
+    assert csv_doc["stored_in_db"] is True and csv_doc["status"] == "UPLOADED"
+    assert xlsx_doc["stored_in_db"] is True and xlsx_doc["status"] == "UPLOADED"
+    assert rag_env.collection.count() == 0
+
+    csv_row = db.get(Document, csv_doc["id"])
+    xlsx_row = db.get(Document, xlsx_doc["id"])
+    assert csv_row.file_path.startswith("db://")
+    assert xlsx_row.file_path.startswith("db://")
+    assert csv_row.file_data == csv_bytes
+    assert xlsx_row.file_data == xlsx_bytes
+    assert not (settings.uploads_dir / f"notebook_{notebook_id}").exists()
+
+    # 2) Downloading serves the exact bytes directly from SQLite
+    dl_csv = client.get(f"/documents/{csv_doc['id']}/download", headers=auth)
+    dl_xlsx = client.get(f"/documents/{xlsx_doc['id']}/download", headers=auth)
+    assert dl_csv.status_code == 200 and dl_csv.content == csv_bytes
+    assert dl_xlsx.status_code == 200 and dl_xlsx.content == xlsx_bytes
+
+    # 3) Explicit RAG reindex is rejected (409), and RAG chat `ensure_indexed` never indexes spreadsheets
+    assert client.post(f"/documents/{csv_doc['id']}/reindex", headers=auth).status_code == 409
+    assert client.post(f"/documents/{xlsx_doc['id']}/reindex", headers=auth).status_code == 409
+
+    ask_r = client.post(
+        f"/conversations/{conv['id']}/ask",
+        json={"content": "How many books can I borrow?"},
+        headers=auth,
+    ).json()
+    assert ask_r["found"] is False
+    assert rag_env.collection.count() == 0
+
+

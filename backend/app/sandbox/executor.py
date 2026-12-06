@@ -10,7 +10,7 @@ from typing import BinaryIO
 from uuid import uuid4
 
 IMAGE = "lsn-analysis:1"
-TIMEOUT_SECONDS = 30
+TIMEOUT_SECONDS = 240
 MAX_OUTPUT = 4 * 1024 * 1024
 _slots = BoundedSemaphore(2)
 
