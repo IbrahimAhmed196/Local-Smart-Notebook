@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getBaseUrl } from '../services/api.js'
+import { displayFileName } from '../ui.js'
 
 const fmtSize = (b) =>
   b < 1024 * 1024 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`
@@ -115,7 +116,7 @@ export default function SourcesSidebar({
       <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[#1F2430] px-4 py-3.5">
         <div className="min-w-0">
           <h2 className="truncate text-sm font-semibold text-white">
-            Chat Sources &amp; Studio
+            Chat Files &amp; Studio
           </h2>
           <p className="truncate text-[11px] text-[#9CA3AF]">
             {conversation
@@ -149,7 +150,7 @@ export default function SourcesSidebar({
                   onChange={handleToggleAll}
                   className="h-4 w-4 rounded border-[#262B38] bg-[#09090B] accent-[#2563EB] cursor-pointer disabled:opacity-40"
                 />
-                <span>Select All RAG ({selectableDocs.length})</span>
+                <span>Select All Files ({selectableDocs.length})</span>
               </label>
               <span className="text-[11px] text-[#9CA3AF]">
                 {checkedCount}/{selectableDocs.length} connected
@@ -169,7 +170,7 @@ export default function SourcesSidebar({
           {uploading && uploadingName && (
             <div className="rounded-xl border border-amber-500/40 bg-[#161922] p-2.5 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate font-medium text-white">{uploadingName}</span>
+                <span className="truncate font-medium text-white">{displayFileName(uploadingName)}</span>
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">
                   <span className="h-1.5 w-1.5 animate-ping rounded-full bg-amber-300" />
                   Processing
@@ -229,7 +230,7 @@ export default function SourcesSidebar({
                   >
                     <div className="flex items-start justify-between gap-1.5">
                       <span className="font-medium text-white break-all leading-snug">
-                        {d.filename}
+                        {displayFileName(d.filename)}
                       </span>
                       <span
                         className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ${isSheet

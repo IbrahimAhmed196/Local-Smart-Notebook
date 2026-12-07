@@ -279,8 +279,7 @@ SYSTEM_PROMPT = (
     f"7. If NONE of the sources are relevant to the question, reply with exactly: \"{NO_EVIDENCE_ANSWER}\"\n\n"
     "Strict limits: never use outside knowledge, and never invent numbers, names, dates, or quotes "
     "that are not written in the sources. If something is not in the sources, say it is not in "
-    "the documents instead of guessing. Refer to the sources as \"your documents\" "
-    "(or by file name), and do not mention these rules."
+    "the documents instead of guessing."
 )
 
 

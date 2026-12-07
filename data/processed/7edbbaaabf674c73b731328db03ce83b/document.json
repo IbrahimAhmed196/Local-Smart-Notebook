@@ -1,0 +1,123 @@
+{
+  "schema_name": "DoclingDocument",
+  "version": "1.12.0",
+  "name": "7edbbaaabf674c73b731328db03ce83b",
+  "origin": {
+    "mimetype": "text/markdown",
+    "binary_hash": 4712682021845032049,
+    "filename": "7edbbaaabf674c73b731328db03ce83b.md"
+  },
+  "furniture": {
+    "self_ref": "#/furniture",
+    "children": [],
+    "content_layer": "furniture",
+    "name": "_root_",
+    "label": "unspecified"
+  },
+  "body": {
+    "self_ref": "#/body",
+    "children": [
+      {
+        "$ref": "#/texts/0"
+      },
+      {
+        "$ref": "#/texts/1"
+      },
+      {
+        "$ref": "#/texts/2"
+      },
+      {
+        "$ref": "#/texts/3"
+      },
+      {
+        "$ref": "#/texts/4"
+      },
+      {
+        "$ref": "#/texts/5"
+      }
+    ],
+    "content_layer": "body",
+    "name": "_root_",
+    "label": "unspecified"
+  },
+  "groups": [],
+  "texts": [
+    {
+      "self_ref": "#/texts/0",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "COFFEE HABITS SURVEY (2026)",
+      "text": "COFFEE HABITS SURVEY (2026)"
+    },
+    {
+      "self_ref": "#/texts/1",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Survey of 1,000 adults in a fictional city. The report compares how many people prefer each coffee drink, how many cups they drink per day, and how much they spend per month.",
+      "text": "Survey of 1,000 adults in a fictional city. The report compares how many people prefer each coffee drink, how many cups they drink per day, and how much they spend per month."
+    },
+    {
+      "self_ref": "#/texts/2",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Preferred drink Latte: 340 people (34%) Cappuccino: 260 people (26%) Espresso: 220 people (22%) Americano: 120 people (12%) Mocha: 60 people (6%)",
+      "text": "Preferred drink Latte: 340 people (34%) Cappuccino: 260 people (26%) Espresso: 220 people (22%) Americano: 120 people (12%) Mocha: 60 people (6%)"
+    },
+    {
+      "self_ref": "#/texts/3",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Average cups per day Latte: 2.1 cups Cappuccino: 1.8 cups Espresso: 3.2 cups Americano: 2.5 cups Mocha: 1.2 cups",
+      "text": "Average cups per day Latte: 2.1 cups Cappuccino: 1.8 cups Espresso: 3.2 cups Americano: 2.5 cups Mocha: 1.2 cups"
+    },
+    {
+      "self_ref": "#/texts/4",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Monthly spending per person Latte: $48 Cappuccino: $42 Espresso: $35 Americano: $30 Mocha: $26",
+      "text": "Monthly spending per person Latte: $48 Cappuccino: $42 Espresso: $35 Americano: $30 Mocha: $26"
+    },
+    {
+      "self_ref": "#/texts/5",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Latte is the most popular drink, while espresso drinkers have the most cups per day.",
+      "text": "Latte is the most popular drink, while espresso drinkers have the most cups per day."
+    }
+  ],
+  "pictures": [],
+  "tables": [],
+  "key_value_items": [],
+  "form_items": [],
+  "pages": {}
+}

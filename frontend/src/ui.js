@@ -10,3 +10,6 @@ export const btnGhost =
 
 export const errorBox =
   'rounded-lg border border-red-500/50 bg-red-950/60 px-3 py-2 text-sm text-red-100'
+
+export const displayFileName = (name) =>
+  String(name || '').replace(/\.(pdf|docx|txt|xlsx|xlsm|xls|csv)(?=$|\s*·)/i, '')

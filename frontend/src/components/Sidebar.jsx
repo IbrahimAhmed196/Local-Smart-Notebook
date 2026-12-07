@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { btnPrimary, inputCls } from '../ui.js'
 
 const rowCls = (active) =>
@@ -8,8 +8,66 @@ const rowCls = (active) =>
       : 'text-[#F4F4F5] hover:bg-[#161922] border-l-2 border-transparent'
   }`
 
-const iconBtn =
-  'px-1.5 text-[#9CA3AF] hover:text-white opacity-70 group-hover:opacity-100 transition-opacity cursor-pointer'
+function RowActionsMenu({ label, open, menuRef, onToggle, onRename, onDelete }) {
+  return (
+    <div ref={open ? menuRef : null} className="relative pr-1.5">
+      <button
+        type="button"
+        aria-label={`Options for ${label}`}
+        aria-expanded={open}
+        title="Options"
+        onClick={(e) => {
+          e.stopPropagation()
+          onToggle()
+        }}
+        className={`flex h-7 w-7 items-center justify-center rounded-md text-[#9CA3AF] hover:bg-[#1F2430] hover:text-white transition cursor-pointer ${
+          open ? 'opacity-100 bg-[#1F2430] text-white' : 'opacity-70 group-hover:opacity-100'
+        }`}
+      >
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 16 16"
+          fill="currentColor"
+          className="h-4 w-4"
+        >
+          <circle cx="3" cy="8" r="1.4" />
+          <circle cx="8" cy="8" r="1.4" />
+          <circle cx="13" cy="8" r="1.4" />
+        </svg>
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-1.5 top-full mt-1 z-30 w-32 overflow-hidden rounded-xl border border-[#262B38] bg-[#14171F] py-1 text-xs shadow-xl shadow-black/80"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={(e) => {
+              e.stopPropagation()
+              onRename()
+            }}
+            className="flex w-full items-center gap-2 px-3 py-2 text-left font-medium text-[#F4F4F5] hover:bg-[#2563EB]/20 hover:text-white cursor-pointer"
+          >
+            <span>Rename</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={(e) => {
+              e.stopPropagation()
+              onDelete()
+            }}
+            className="flex w-full items-center gap-2 px-3 py-2 text-left font-medium text-red-400 hover:bg-red-950/50 hover:text-red-300 cursor-pointer"
+          >
+            <span>Delete</span>
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
 
 export default function Sidebar({
   health,
@@ -33,6 +91,26 @@ export default function Sidebar({
 }) {
   const [title, setTitle] = useState('')
   const [creating, setCreating] = useState(false)
+  const [openMenuKey, setOpenMenuKey] = useState(null)
+  const menuContainerRef = useRef(null)
+
+  useEffect(() => {
+    if (openMenuKey == null) return
+    const handleOutside = (e) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target)) {
+        setOpenMenuKey(null)
+      }
+    }
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setOpenMenuKey(null)
+    }
+    document.addEventListener('mousedown', handleOutside)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      document.removeEventListener('keydown', handleKey)
+    }
+  }, [openMenuKey])
 
   const submit = async (e) => {
     e.preventDefault()
@@ -91,22 +169,34 @@ export default function Sidebar({
             <p className="px-2 py-2 text-xs text-[#9CA3AF]">No notebooks yet. Create one above.</p>
           )}
           <ul className="space-y-0.5 mt-1">
-            {notebooks.map((n) => (
-              <li key={n.id} className={rowCls(n.id === activeId)}>
-                <button
-                  onClick={() => onSelect(n.id)}
-                  className="flex-1 min-w-0 text-left px-3 py-2 text-sm truncate cursor-pointer"
-                >
-                  {n.title}
-                </button>
-                <button onClick={() => onRename(n)} title="Rename notebook" className={iconBtn}>
-                  ✎
-                </button>
-                <button onClick={() => onDelete(n)} title="Delete notebook" className={`${iconBtn} pr-2`}>
-                  ✕
-                </button>
-              </li>
-            ))}
+            {notebooks.map((n) => {
+              const key = `nb-${n.id}`
+              return (
+                <li key={n.id} className={`relative ${rowCls(n.id === activeId)}`}>
+                  <button
+                    type="button"
+                    onClick={() => onSelect(n.id)}
+                    className="flex-1 min-w-0 text-left px-3 py-2 text-sm truncate cursor-pointer"
+                  >
+                    {n.title}
+                  </button>
+                  <RowActionsMenu
+                    label={n.title}
+                    open={openMenuKey === key}
+                    menuRef={menuContainerRef}
+                    onToggle={() => setOpenMenuKey((cur) => (cur === key ? null : key))}
+                    onRename={() => {
+                      setOpenMenuKey(null)
+                      onRename(n)
+                    }}
+                    onDelete={() => {
+                      setOpenMenuKey(null)
+                      onDelete(n)
+                    }}
+                  />
+                </li>
+              )
+            })}
           </ul>
         </nav>
 
@@ -127,23 +217,35 @@ export default function Sidebar({
             {!convLoading && conversations.length === 0 && (
               <p className="px-2 py-2 text-xs text-[#9CA3AF]">No chats in this notebook.</p>
             )}
-            <ul className="space-y-0.5 mt-1">
-              {conversations.map((c) => (
-                <li key={c.id} className={rowCls(c.id === activeConvId)}>
-                  <button
-                    onClick={() => onSelectConv(c.id)}
-                    className="flex-1 min-w-0 text-left px-3 py-2 text-sm truncate cursor-pointer"
-                  >
-                    {c.title}
-                  </button>
-                  <button onClick={() => onRenameConv(c)} title="Rename chat" className={iconBtn}>
-                    ✎
-                  </button>
-                  <button onClick={() => onDeleteConv(c)} title="Delete chat" className={`${iconBtn} pr-2`}>
-                    ✕
-                  </button>
-                </li>
-              ))}
+            <ul className="space-y-0.5 mt-1 pb-16">
+              {conversations.map((c) => {
+                const key = `chat-${c.id}`
+                return (
+                  <li key={c.id} className={`relative ${rowCls(c.id === activeConvId)}`}>
+                    <button
+                      type="button"
+                      onClick={() => onSelectConv(c.id)}
+                      className="flex-1 min-w-0 text-left px-3 py-2 text-sm truncate cursor-pointer"
+                    >
+                      {c.title}
+                    </button>
+                    <RowActionsMenu
+                      label={c.title}
+                      open={openMenuKey === key}
+                      menuRef={menuContainerRef}
+                      onToggle={() => setOpenMenuKey((cur) => (cur === key ? null : key))}
+                      onRename={() => {
+                        setOpenMenuKey(null)
+                        onRenameConv(c)
+                      }}
+                      onDelete={() => {
+                        setOpenMenuKey(null)
+                        onDeleteConv(c)
+                      }}
+                    />
+                  </li>
+                )
+              })}
             </ul>
           </nav>
         )}

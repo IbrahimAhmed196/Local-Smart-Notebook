@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as api from '../services/api.js'
-import { btnPrimary } from '../ui.js'
+import { btnPrimary, displayFileName } from '../ui.js'
 
 // Default mode is 'chat' (when no tool pill is toggled on).
 // Clicking an active tool pill toggles it off and returns to default Chat mode.
@@ -194,11 +194,10 @@ export default function ChatInput({
                 disabled={blocked}
                 title={active ? `Exit ${m.label} and return to Chat` : `Switch to ${m.label}`}
                 onClick={() => setMode((cur) => (cur === m.id ? 'chat' : m.id))}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition cursor-pointer disabled:opacity-40 ${
-                  active
-                    ? 'border-[#3B82F6] bg-[#2563EB] text-white shadow-sm'
-                    : 'border-[#262B38] bg-[#161922] text-[#9CA3AF] hover:border-[#3B82F6]/50 hover:text-white'
-                }`}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition cursor-pointer disabled:opacity-40 ${active
+                  ? 'border-[#3B82F6] bg-[#2563EB] text-white shadow-sm'
+                  : 'border-[#262B38] bg-[#161922] text-[#9CA3AF] hover:border-[#3B82F6]/50 hover:text-white'
+                  }`}
               >
                 <span aria-hidden="true">{m.icon}</span>
                 <span>{m.label}</span>
@@ -214,13 +213,12 @@ export default function ChatInput({
 
         {uploadStatus && (
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
-              uploadStatus.state === 'indexing'
-                ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-                : uploadStatus.state === 'error'
-                  ? 'border-red-500/40 bg-red-500/15 text-red-300'
-                  : 'border-[#3B82F6]/50 bg-[#2563EB]/20 text-[#60A5FA]'
-            }`}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${uploadStatus.state === 'indexing'
+              ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+              : uploadStatus.state === 'error'
+                ? 'border-red-500/40 bg-red-500/15 text-red-300'
+                : 'border-[#3B82F6]/50 bg-[#2563EB]/20 text-[#60A5FA]'
+              }`}
           >
             <span>
               {uploadStatus.state === 'indexing'
@@ -250,7 +248,7 @@ export default function ChatInput({
                     onClick={selectAllIndexed}
                     className="text-[11px] font-semibold text-[#60A5FA] hover:text-white underline cursor-pointer"
                   >
-                    Select all ({indexedDocs.length}) for RAG
+                    Select all ({indexedDocs.length}) files
                   </button>
                 )}
                 {indexedDocs.length === 0 && spreadsheetFiles.length > 0 && (
@@ -284,7 +282,7 @@ export default function ChatInput({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#3B82F6] bg-[#2563EB]/15 px-2 py-0.5 text-xs text-white"
                   >
                     <span>📄</span>
-                    <span className="max-w-[160px] truncate">{d.filename}</span>
+                    <span className="max-w-[160px] truncate">{displayFileName(d.filename)}</span>
                     <button
                       type="button"
                       onClick={() => removeSelectedChip(d.id)}
@@ -325,7 +323,7 @@ export default function ChatInput({
                 </option>
                 {documentFiles.map((d) => (
                   <option key={d.id} value={d.id}>
-                    📄 {d.filename} ({d.file_type.toUpperCase()})
+                    📄 {displayFileName(d.filename)} ({d.file_type.toUpperCase()})
                   </option>
                 ))}
               </select>
@@ -352,7 +350,7 @@ export default function ChatInput({
                   >
                     {spreadsheetFiles.map((d) => (
                       <option key={d.id} value={d.id}>
-                        📊 {d.filename} ({d.file_type.toUpperCase()})
+                        📊 {displayFileName(d.filename)} ({d.file_type.toUpperCase()})
                       </option>
                     ))}
                   </select>
@@ -386,11 +384,10 @@ export default function ChatInput({
                       <button
                         type="button"
                         onClick={() => setShowSchema((v) => !v)}
-                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
-                          showSchema
-                            ? 'border-[#3B82F6] bg-[#2563EB]/20 text-white'
-                            : 'border-[#262B38] bg-[#09090B] text-[#60A5FA] hover:border-[#3B82F6] hover:text-white'
-                        }`}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${showSchema
+                          ? 'border-[#3B82F6] bg-[#2563EB]/20 text-white'
+                          : 'border-[#262B38] bg-[#09090B] text-[#60A5FA] hover:border-[#3B82F6] hover:text-white'
+                          }`}
                       >
                         {showSchema ? 'Hide Schema' : 'Preview Schema'}
                       </button>

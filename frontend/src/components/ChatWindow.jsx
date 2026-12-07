@@ -129,13 +129,13 @@ export default function ChatWindow({
                 ? notebook.title
                 : 'No notebook selected'}
           </h2>
-          <p className="text-[11px] text-[#9CA3AF] truncate">
-            {conversation
-              ? `Chat #${conversation.id} · ${messages.length} message${messages.length === 1 ? '' : 's'}`
-              : notebook
+          {!conversation && (
+            <p className="text-[11px] text-[#9CA3AF] truncate">
+              {notebook
                 ? `Active notebook: ${notebook.title}`
                 : 'Select or create a notebook on the left'}
-          </p>
+            </p>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">

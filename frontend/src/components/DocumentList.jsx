@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { btnGhost, btnPrimary, errorBox, inputCls } from '../ui.js'
+import { btnGhost, btnPrimary, displayFileName, errorBox, inputCls } from '../ui.js'
 
 const BADGE = {
   UPLOADED: 'bg-amber-500/15 text-amber-300 border border-amber-500/40',
@@ -52,7 +52,7 @@ function DocItem({ d, selected, onSelectForChat, onReindex, onDownload, onDelete
         }`}
     >
       <div className="flex items-start justify-between gap-2">
-        <p className="font-medium text-white break-all">{d.filename}</p>
+        <p className="font-medium text-white break-all">{displayFileName(d.filename)}</p>
         <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${BADGE[d.status] || BADGE.UPLOADED}`}>
           {STATUS_LABEL[d.status] || d.status}
         </span>

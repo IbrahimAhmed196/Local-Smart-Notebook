@@ -1,90 +1,178 @@
 // One stored message in the Monochrome Black, White & Royal Blue workspace.
-// Preserves KaTeX equation rendering, clickable inline [n] citations, expandable
-// compact Sources cards, and wraps Infographic / Presentation / Data Analysis
-// replies inside a clean Artifact Card header with copy & download actions.
-import { useState } from 'react'
+// Uses react-markdown + remark-gfm to render GFM tables, lists, bold text, and
+// code blocks in both assistant bubbles and Sources cards, while preserving
+// KaTeX math rendering, clickable inline [n] citations, and Artifact Cards.
+import { Children, isValidElement, cloneElement, useMemo, useState } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import { getBaseUrl } from '../services/api.js'
+import { displayFileName } from '../ui.js'
 
 const CODE_SPLIT_RE = /(```[\s\S]*?```|`[^`\n]+`)/g
-const FENCE_RE = /^```([a-zA-Z0-9_-]*)\r?\n([\s\S]*?)```$/
-const INLINE_TOKEN_RE = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g
-const MATH_TOKEN_RE = /(?:\r?\n)?\\\[([\s\S]*?)\\\](?:\r?\n)?|\\\(([\s\S]*?)\\\)/g
+const MATH_TOKEN_RE = /\\\[([\s\S]*?)\\\]|\\\(([\s\S]*?)\\\)/g
 const CITE_MARKER_RE = /\[(\d{1,2})\](?!\()/g
+const TOKEN_SPLIT_RE = /(@@KATEX\d+@@|\[\d{1,2}\](?!\())/g
+const KATEX_PLACEHOLDER_RE = /^@@KATEX(\d+)@@$/
+const CITE_EXACT_RE = /^\[(\d{1,2})\]$/
 
-function parsePipeRow(line) {
-  let trimmed = line.trim()
-  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1)
-  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1)
-  return trimmed.split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, '|').trim())
-}
+const PIPE_ROW_RE = /^\s*\|.*\|\s*$/
+const PIPE_SEP_RE = /^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/
 
-function isSeparatorRow(line) {
-  const cells = parsePipeRow(line)
-  return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c))
-}
+const SOURCES_HEADING_ONLY_RE =
+  /^\s*(?:#{1,6}\s*)?(?:\*\*|__)?(?:Sources?|References?)\s*:?(?:\*\*|__)?\s*:?\s*$/i
+const SOURCES_INLINE_LINE_RE =
+  /^\s*(?:#{1,6}\s*)?(?:\*\*|__)?(?:Sources?|References?)\s*:?(?:\*\*|__)?\s*:\s*(?:[-*•]\s*)?\[\d{1,2}\].*$/i
+const ECHOED_PAREN_CITE_RE = /^\s*(?:[-*•]|\d+\.)?\s*\[\d{1,2}\]\s*\(.+\)\s*\.?\s*$/
+const FILE_OR_LOC_HINT_RE =
+  /\.(?:pdf|docx|txt|pptx|md|html|csv|xlsx)\b|\b(?:slide|page|p\.)\s*\d+/i
 
-function splitMarkdownBlocks(text) {
-  const lines = String(text || '').split(/\r?\n/)
-  const blocks = []
-  let prose = []
-  let i = 0
+/**
+ * Strips duplicate `Sources: [1] (filename.pdf, slide X, ...)` lines and echoed
+ * `[1] (filename.pdf, ...)` blocks that local LLMs copy from RAG prompt headers,
+ * while preserving any sections (like `**Summary:**`) that follow them.
+ */
+function stripEchoedSourceLines(rawContent, allCitations = []) {
+  const raw = String(rawContent ?? '')
+  if (!raw) return raw
 
-  const flushProse = () => {
-    if (prose.length > 0) {
-      blocks.push({ type: 'prose', text: prose.join('\n') })
-      prose = []
+  const knownFiles = (allCitations || [])
+    .flatMap((c) => [c?.filename, displayFileName(c?.filename)])
+    .filter(Boolean)
+    .map((f) => String(f).toLowerCase())
+
+  const isEchoedCitationEntry = (line, insideSourcesSection) => {
+    const trimmed = line.trim()
+    if (!trimmed) return false
+    const low = trimmed.toLowerCase()
+    const hasKnownFile = knownFiles.some((f) => f && low.includes(f))
+
+    // Standalone `[1] (lecture 6 (1).pdf, slide 9, Time Estimation vs Scheduling)`
+    if (ECHOED_PAREN_CITE_RE.test(trimmed) && (FILE_OR_LOC_HINT_RE.test(trimmed) || hasKnownFile)) {
+      return true
     }
+
+    // Inside an explicit `Sources:` / `**Sources:**` section, also drop `- [1] filename...` entries
+    if (insideSourcesSection) {
+      if (/^\s*(?:[-*•]|\d+\.)?\s*\[\d{1,2}\]\s+/.test(trimmed)) return true
+      if (/^\s*(?:[-*•]|\d+\.)\s+/.test(trimmed) && (hasKnownFile || FILE_OR_LOC_HINT_RE.test(trimmed))) {
+        return true
+      }
+    }
+    return false
   }
 
-  while (i < lines.length) {
-    if (
-      lines[i].trim().startsWith('|') &&
-      i + 1 < lines.length &&
-      lines[i + 1].trim().startsWith('|') &&
-      isSeparatorRow(lines[i + 1])
-    ) {
-      flushProse()
-      const headers = parsePipeRow(lines[i])
-      i += 2
-      const rows = []
-      while (i < lines.length && lines[i].trim().startsWith('|')) {
-        rows.push(parsePipeRow(lines[i]))
-        i += 1
-      }
-      blocks.push({ type: 'table', headers, rows })
+  const lines = raw.split(/\r?\n/)
+  const kept = []
+  let inFence = false
+  let inSourcesSection = false
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence
+      inSourcesSection = false
+      kept.push(line)
       continue
     }
-    prose.push(lines[i])
-    i += 1
+    if (inFence) {
+      kept.push(line)
+      continue
+    }
+
+    // 1) Single-line `Sources: [1] (lecture 6 (1).pdf, slide 9, ...)`
+    if (SOURCES_INLINE_LINE_RE.test(line)) {
+      inSourcesSection = true
+      continue
+    }
+
+    // 2) Standalone `Sources:` / `**Sources:**` / `References:` heading followed by source entries
+    if (SOURCES_HEADING_ONLY_RE.test(line)) {
+      let j = i + 1
+      while (j < lines.length && lines[j].trim() === '') j++
+      if (j >= lines.length || isEchoedCitationEntry(lines[j], true)) {
+        inSourcesSection = true
+        continue
+      }
+    }
+
+    // 3) Echoed `[1] (filename, slide/page, section)` line (anywhere or under Sources:)
+    if (isEchoedCitationEntry(line, inSourcesSection)) {
+      continue
+    }
+
+    // Blank line inside a stripped Sources block: skip until normal prose (e.g. `**Summary:**`) resumes
+    if (inSourcesSection && line.trim() === '') {
+      continue
+    }
+
+    inSourcesSection = false
+    kept.push(line)
   }
-  flushProse()
-  return blocks
+
+  return kept
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
 
-function renderFormattedInline(text, sourceByNum, onSelectSource, nextKey) {
-  const parts = String(text || '').split(INLINE_TOKEN_RE)
-  return parts.map((part) => {
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return (
-        <strong key={nextKey()} className="font-semibold text-white">
-          {part.slice(2, -2)}
-        </strong>
-      )
-    }
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-      return (
-        <code
-          key={nextKey()}
-          className="rounded-md border border-[#262B38] bg-[#09090B] px-1.5 py-0.5 font-mono text-xs text-[#60A5FA]"
-        >
-          {part.slice(1, -1)}
-        </code>
-      )
-    }
-    return renderInlineCitations(part, sourceByNum, onSelectSource, nextKey)
+/**
+ * Ensures GFM pipe tables parse reliably even when the LLM or Docling omits a
+ * blank line before the table header row or indents pipe rows slightly.
+ * Also extracts `\[ ... \]` and `\( ... \)` outside code spans into safe tokens
+ * so `_`, `*`, or `|` inside LaTeX formulas never collide with Markdown syntax.
+ */
+function prepareMarkdown(rawText) {
+  const raw = String(rawText ?? '')
+  const mathItems = []
+
+  // 1) Protect KaTeX expressions outside fenced/inline code spans
+  const protectedSegs = raw.split(CODE_SPLIT_RE).map((seg, idx) => {
+    if (idx % 2 === 1) return seg
+    return seg.replace(MATH_TOKEN_RE, (_m, displayExpr, inlineExpr) => {
+      const isDisplay = displayExpr !== undefined
+      const expr = (isDisplay ? displayExpr : inlineExpr).trim()
+      const id = mathItems.length
+      mathItems.push({ expr, isDisplay })
+      return isDisplay ? `\n\n@@KATEX${id}@@\n\n` : `@@KATEX${id}@@`
+    })
   })
+
+  // 2) Ensure pipe tables outside fenced code blocks have clean boundaries
+  const lines = protectedSegs.join('').split(/\r?\n/)
+  const normalized = []
+  let inFence = false
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence
+      normalized.push(line)
+      continue
+    }
+    if (inFence) {
+      normalized.push(line)
+      continue
+    }
+
+    const nextLine = i + 1 < lines.length ? lines[i + 1] : ''
+    const isTableStart = PIPE_ROW_RE.test(line) && PIPE_SEP_RE.test(nextLine)
+    if (isTableStart && normalized.length > 0) {
+      const prev = normalized[normalized.length - 1]
+      if (prev.trim() !== '' && !PIPE_ROW_RE.test(prev)) {
+        normalized.push('')
+      }
+    }
+
+    if (PIPE_ROW_RE.test(line)) {
+      normalized.push(line.trim())
+    } else {
+      normalized.push(line)
+    }
+  }
+
+  return { markdown: normalized.join('\n'), mathItems }
 }
 
 function CodeFenceBlock({ lang, code, collapsible }) {
@@ -103,7 +191,10 @@ function CodeFenceBlock({ lang, code, collapsible }) {
   }
 
   return (
-    <div className="my-2.5 overflow-hidden rounded-xl border border-[#262B38] bg-[#09090B]">
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className="my-2.5 overflow-hidden rounded-xl border border-[#262B38] bg-[#09090B]"
+    >
       <div
         onClick={() => collapsible && setOpen((v) => !v)}
         className={`flex items-center justify-between gap-2 border-b border-[#1F2430] bg-[#111318] px-3 py-1.5 text-[11px] ${
@@ -130,181 +221,221 @@ function CodeFenceBlock({ lang, code, collapsible }) {
   )
 }
 
-function renderInlineCitations(text, sourceByNum, onSelectSource, nextKey) {
-  if (!sourceByNum || sourceByNum.size === 0 || !text.includes('[')) {
-    return text
-  }
-  const parts = []
-  let last = 0
-  CITE_MARKER_RE.lastIndex = 0
-  let m
-  while ((m = CITE_MARKER_RE.exec(text)) !== null) {
-    const num = Number(m[1])
-    const src = sourceByNum.get(num)
-    if (!src) continue
-    if (m.index > last) {
-      parts.push(text.slice(last, m.index))
-    }
-    const tooltip = [
-      src.filename,
-      src.page != null ? `p. ${src.page}` : null,
-      src.section || null,
-    ]
-      .filter(Boolean)
-      .join(' · ')
-    parts.push(
-      <button
-        key={nextKey()}
-        type="button"
-        onClick={() => onSelectSource(num)}
-        title={tooltip}
-        className="mx-0.5 inline-flex items-center rounded bg-[#2563EB] px-1.5 py-0.5 align-baseline text-[11px] font-semibold leading-none text-white transition hover:bg-[#1D4ED8] cursor-pointer"
-      >
-        [{num}]
-      </button>
-    )
-    last = CITE_MARKER_RE.lastIndex
-  }
-  if (parts.length === 0) return text
-  if (last < text.length) parts.push(text.slice(last))
-  return parts
-}
+function decorateString(text, mathItems, sourceByNum, onSelectSource) {
+  if (!text) return text
+  const hasKatex = mathItems.length > 0 && text.includes('@@KATEX')
+  const hasCite = Boolean(sourceByNum && sourceByNum.size > 0 && text.includes('['))
+  if (!hasKatex && !hasCite) return text
 
-function renderProseSegment(segment, hasMath, sourceByNum, onSelectSource, nextKey) {
-  const blocks = splitMarkdownBlocks(segment)
-  return blocks.map((blk) => {
-    if (blk.type === 'table') {
-      return (
-        <div
-          key={nextKey()}
-          className="custom-scroll my-2.5 overflow-x-auto rounded-xl border border-[#262B38] bg-[#09090B]"
-        >
-          <table className="min-w-full border-collapse text-left text-xs">
-            <thead className="border-b border-[#262B38] bg-[#111318] text-[#F4F4F5]">
-              <tr>
-                {blk.headers.map((h, hi) => (
-                  <th key={hi} className="whitespace-nowrap px-3 py-2 font-semibold">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#1F2430] text-[#F4F4F5]">
-              {blk.rows.map((r, ri) => (
-                <tr key={ri} className="hover:bg-[#14171F]/80">
-                  {blk.headers.map((_, ci) => (
-                    <td key={ci} className="whitespace-nowrap px-3 py-1.5 text-[#E4E4E7]">
-                      {r[ci] ?? ''}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )
-    }
+  const parts = text.split(TOKEN_SPLIT_RE)
+  if (parts.length === 1) return text
 
-    const text = blk.text
-    if (!hasMath) {
-      return (
-        <span key={nextKey()}>
-          {renderFormattedInline(text, sourceByNum, onSelectSource, nextKey)}
-        </span>
-      )
-    }
+  return parts.map((part, idx) => {
+    if (!part) return null
 
-    const mathNodes = []
-    let lastIndex = 0
-    MATH_TOKEN_RE.lastIndex = 0
-    let match
-    while ((match = MATH_TOKEN_RE.exec(text)) !== null) {
-      if (match.index > lastIndex) {
-        mathNodes.push(
-          renderFormattedInline(
-            text.slice(lastIndex, match.index),
-            sourceByNum,
-            onSelectSource,
-            nextKey
-          )
-        )
-      }
-      const isDisplay = match[1] !== undefined
-      const expr = (isDisplay ? match[1] : match[2]).trim()
-      const html = katex.renderToString(expr, {
-        displayMode: isDisplay,
+    const km = hasKatex ? KATEX_PLACEHOLDER_RE.exec(part) : null
+    if (km) {
+      const item = mathItems[Number(km[1])]
+      if (!item) return part
+      const html = katex.renderToString(item.expr, {
+        displayMode: item.isDisplay,
         throwOnError: false,
         strict: false,
       })
-      mathNodes.push(
-        isDisplay ? (
-          <span
-            key={nextKey()}
-            className="block overflow-x-auto py-0.5"
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
-        ) : (
-          <span
-            key={nextKey()}
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
-        )
-      )
-      lastIndex = MATH_TOKEN_RE.lastIndex
-    }
-    if (lastIndex < text.length) {
-      mathNodes.push(
-        renderFormattedInline(
-          text.slice(lastIndex),
-          sourceByNum,
-          onSelectSource,
-          nextKey
-        )
+      return item.isDisplay ? (
+        <span
+          key={`k-${idx}`}
+          className="block overflow-x-auto py-1"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      ) : (
+        <span key={`k-${idx}`} dangerouslySetInnerHTML={{ __html: html }} />
       )
     }
-    return <span key={nextKey()}>{mathNodes}</span>
+
+    const cm = hasCite ? CITE_EXACT_RE.exec(part) : null
+    if (cm) {
+      const num = Number(cm[1])
+      const src = sourceByNum.get(num)
+      if (!src) return part
+      const tooltip = [
+        displayFileName(src.filename),
+        src.page != null ? `p. ${src.page}` : null,
+        src.section || null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      return (
+        <button
+          key={`c-${idx}`}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            onSelectSource?.(num)
+          }}
+          title={tooltip}
+          className="mx-0.5 inline-flex items-center rounded bg-[#2563EB] px-1.5 py-0.5 align-baseline text-[11px] font-semibold leading-none text-white transition hover:bg-[#1D4ED8] cursor-pointer"
+        >
+          [{num}]
+        </button>
+      )
+    }
+
+    return part
   })
 }
 
-function renderWithKatex(content, sourceByNum, onSelectSource, isAnalysis = false) {
-  const raw = String(content ?? '')
-  const hasMath = raw.includes('\\[') || raw.includes('\\(')
-  const nodes = []
-  let key = 0
-  const nextKey = () => `n-${key++}`
-  const segments = raw.split(CODE_SPLIT_RE)
-
-  segments.forEach((segment, idx) => {
-    if (idx % 2 === 1) {
-      const fence = FENCE_RE.exec(segment)
-      if (fence) {
-        nodes.push(
-          <CodeFenceBlock
-            key={nextKey()}
-            lang={fence[1]}
-            code={fence[2].trim()}
-            collapsible={isAnalysis}
-          />
-        )
-        return
-      }
-      nodes.push(
-        <code
-          key={nextKey()}
-          className="rounded-md border border-[#262B38] bg-[#09090B] px-1.5 py-0.5 font-mono text-xs text-[#60A5FA]"
-        >
-          {segment.slice(1, -1)}
-        </code>
-      )
-      return
+function decorateChildren(children, mathItems, sourceByNum, onSelectSource) {
+  return Children.map(children, (child) => {
+    if (typeof child === 'string') {
+      return decorateString(child, mathItems, sourceByNum, onSelectSource)
     }
-
-    if (segment) {
-      nodes.push(...renderProseSegment(segment, hasMath, sourceByNum, onSelectSource, nextKey))
+    if (isValidElement(child) && child.props && child.props.children && child.type !== 'code') {
+      return cloneElement(child, {
+        ...child.props,
+        children: decorateChildren(child.props.children, mathItems, sourceByNum, onSelectSource),
+      })
     }
+    return child
   })
+}
 
-  return nodes
+function MarkdownContent({
+  content,
+  sourceByNum = null,
+  onSelectSource = null,
+  isAnalysis = false,
+  compact = false,
+}) {
+  const { markdown, mathItems } = useMemo(() => prepareMarkdown(content), [content])
+
+  const components = useMemo(() => {
+    const dec = (children) => decorateChildren(children, mathItems, sourceByNum, onSelectSource)
+    const cellTextCls = compact ? 'text-xs px-2.5 py-1.5' : 'text-sm px-3 py-2'
+
+    return {
+      p: ({ children }) => (
+        <p className={`${compact ? 'my-1' : 'my-2'} first:mt-0 last:mb-0 leading-relaxed`}>
+          {dec(children)}
+        </p>
+      ),
+      h1: ({ children }) => (
+        <h1 className="mt-3 mb-1.5 first:mt-0 text-base font-bold text-white">
+          {dec(children)}
+        </h1>
+      ),
+      h2: ({ children }) => (
+        <h2 className="mt-3 mb-1.5 first:mt-0 text-sm font-bold text-white">
+          {dec(children)}
+        </h2>
+      ),
+      h3: ({ children }) => (
+        <h3 className="mt-2.5 mb-1 first:mt-0 text-sm font-semibold text-white">
+          {dec(children)}
+        </h3>
+      ),
+      h4: ({ children }) => (
+        <h4 className="mt-2 mb-1 first:mt-0 text-xs font-semibold uppercase tracking-wide text-[#F4F4F5]">
+          {dec(children)}
+        </h4>
+      ),
+      ul: ({ children }) => (
+        <ul className={`${compact ? 'my-1' : 'my-2'} list-disc pl-5 space-y-1`}>
+          {children}
+        </ul>
+      ),
+      ol: ({ children }) => (
+        <ol className={`${compact ? 'my-1' : 'my-2'} list-decimal pl-5 space-y-1`}>
+          {children}
+        </ol>
+      ),
+      li: ({ children }) => <li className="leading-relaxed">{dec(children)}</li>,
+      strong: ({ children }) => (
+        <strong className="font-semibold text-white">{dec(children)}</strong>
+      ),
+      em: ({ children }) => <em className="italic text-[#E4E4E7]">{dec(children)}</em>,
+      blockquote: ({ children }) => (
+        <blockquote className="my-2 border-l-2 border-[#3B82F6] bg-[#111318]/80 pl-3 py-1 text-[#D4D4D8]">
+          {dec(children)}
+        </blockquote>
+      ),
+      hr: () => <hr className="my-3 border-[#262B38]" />,
+      a: ({ href, children }) => (
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className="text-[#60A5FA] underline hover:text-white"
+        >
+          {dec(children)}
+        </a>
+      ),
+      table: ({ children }) => (
+        <div
+          onClick={(e) => !compact && e.stopPropagation()}
+          className={`custom-scroll overflow-x-auto border border-[#262B38] rounded-lg ${
+            compact ? 'my-1.5' : 'my-3'
+          } bg-[#0D1017]`}
+        >
+          <table className="min-w-full border-collapse text-left">{children}</table>
+        </div>
+      ),
+      thead: ({ children }) => (
+        <thead className="bg-[#1A2030] text-white font-semibold text-left border-b border-[#2E364A]">
+          {children}
+        </thead>
+      ),
+      tbody: ({ children }) => <tbody className="bg-[#0D1017]">{children}</tbody>,
+      tr: ({ children }) => (
+        <tr className="hover:bg-[#1E2433]/60 transition-colors">{children}</tr>
+      ),
+      th: ({ children }) => (
+        <th
+          className={`${cellTextCls} font-semibold text-white border-b border-[#2E364A] whitespace-nowrap align-top`}
+        >
+          {dec(children)}
+        </th>
+      ),
+      td: ({ children }) => (
+        <td
+          className={`${cellTextCls} text-[#E4E4E7] border-b border-[#1F2430] align-top break-words`}
+        >
+          {dec(children)}
+        </td>
+      ),
+      pre: ({ children }) => <>{children}</>,
+      code: ({ className, children }) => {
+        const rawCode = String(children ?? '').replace(/\n$/, '')
+        const langMatch = /language-([a-zA-Z0-9_-]+)/.exec(className || '')
+        const isBlock = Boolean(langMatch) || rawCode.includes('\n')
+
+        if (isBlock) {
+          return (
+            <CodeFenceBlock
+              lang={langMatch ? langMatch[1] : ''}
+              code={rawCode}
+              collapsible={isAnalysis}
+            />
+          )
+        }
+
+        return (
+          <code className="rounded-md border border-[#262B38] bg-[#09090B] px-1.5 py-0.5 font-mono text-xs text-[#60A5FA]">
+            {rawCode}
+          </code>
+        )
+      },
+    }
+  }, [mathItems, sourceByNum, onSelectSource, isAnalysis, compact])
+
+  return (
+    <div className="markdown-body break-words">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+        {markdown}
+      </ReactMarkdown>
+    </div>
+  )
 }
 
 function FileIcon() {
@@ -329,7 +460,6 @@ function FileIcon() {
 
 function CitationCard({ citation, domId, expanded, highlighted, onToggle }) {
   const fullText = (citation.text || '').trim()
-  const previewText = fullText.replace(/\s+/g, ' ')
   const subtitle = [
     citation.page != null ? `Page ${citation.page}` : null,
     citation.section || null,
@@ -339,9 +469,16 @@ function CitationCard({ citation, domId, expanded, highlighted, onToggle }) {
 
   return (
     <div id={domId}>
-      <button
-        type="button"
+      <div
+        role="button"
+        tabIndex={0}
         onClick={onToggle}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            onToggle()
+          }
+        }}
         aria-expanded={expanded}
         className={`group block w-full rounded-xl border p-3 text-left transition-all cursor-pointer ${
           highlighted
@@ -356,7 +493,7 @@ function CitationCard({ citation, domId, expanded, highlighted, onToggle }) {
             </span>
             <FileIcon />
             <span className="truncate text-xs font-semibold text-white">
-              {citation.filename}
+              {displayFileName(citation.filename)}
             </span>
           </div>
 
@@ -376,15 +513,21 @@ function CitationCard({ citation, domId, expanded, highlighted, onToggle }) {
 
         {fullText &&
           (expanded ? (
-            <div className="mt-2.5 rounded-lg border-l-2 border-[#3B82F6] bg-[#111318] px-3 py-2 text-xs text-[#F4F4F5] whitespace-pre-wrap break-words leading-relaxed">
-              {fullText}
+            <div className="mt-2.5 rounded-lg border-l-2 border-[#3B82F6] bg-[#111318] px-3 py-2 text-xs text-[#F4F4F5] leading-relaxed">
+              <MarkdownContent content={fullText} compact />
             </div>
           ) : (
-            <p className="mt-2 rounded-lg border-l-2 border-[#262B38] bg-[#111318]/70 px-2.5 py-1.5 text-xs text-[#9CA3AF] line-clamp-2 leading-relaxed">
-              {previewText}
-            </p>
+            <div className="relative mt-2 max-h-24 overflow-hidden rounded-lg border-l-2 border-[#262B38] bg-[#111318]/70 px-2.5 py-1.5 text-xs text-[#9CA3AF] leading-relaxed">
+              <MarkdownContent content={fullText} compact />
+              {fullText.length > 140 && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-[#111318] to-transparent"
+                />
+              )}
+            </div>
           ))}
-      </button>
+      </div>
     </div>
   )
 }
@@ -462,9 +605,14 @@ export default function MessageBubble({ message, onDownloadPresentation }) {
     }, 1800)
   }
 
+  const displayContent = useMemo(
+    () => (mine ? message.content : stripEchoedSourceLines(message.content, allCitations)),
+    [mine, message.content, allCitations]
+  )
+
   const copyContent = async () => {
     try {
-      await navigator.clipboard.writeText(message.content || '')
+      await navigator.clipboard.writeText(displayContent || '')
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     } catch {
@@ -491,7 +639,7 @@ export default function MessageBubble({ message, onDownloadPresentation }) {
               <span className="font-semibold text-white">{artifactInfo.label}</span>
               {sourceFilename && (
                 <span className="truncate rounded-md border border-[#262B38] bg-[#09090B] px-2 py-0.5 text-[11px] text-[#9CA3AF]">
-                  {sourceFilename}
+                  {displayFileName(sourceFilename)}
                 </span>
               )}
             </div>
@@ -539,16 +687,18 @@ export default function MessageBubble({ message, onDownloadPresentation }) {
             </div>
           )}
 
-          <div className="whitespace-pre-wrap break-words leading-relaxed">
-            {mine
-              ? message.content
-              : renderWithKatex(
-                  message.content,
-                  sourceByNum,
-                  jumpToSource,
-                  message.feature === 'analysis'
-                )}
-          </div>
+          {mine ? (
+            <div className="whitespace-pre-wrap break-words leading-relaxed">
+              {message.content}
+            </div>
+          ) : (
+            <MarkdownContent
+              content={displayContent}
+              sourceByNum={sourceByNum}
+              onSelectSource={jumpToSource}
+              isAnalysis={message.feature === 'analysis'}
+            />
+          )}
 
           {imageUrl && (
             <div className="mt-3">

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as api from './services/api.js'
+import { displayFileName } from './ui.js'
 import AuthForm from './components/AuthForm.jsx'
 import Sidebar from './components/Sidebar.jsx'
 import ChatWindow from './components/ChatWindow.jsx'
@@ -102,25 +103,25 @@ export default function App() {
   useEffect(() => {
     if (!authed) return
     let cancelled = false
-    ;(async () => {
-      setNbLoading(true)
-      try {
-        const [me, list, t] = await Promise.all([
-          api.getMe(),
-          api.listNotebooks(),
-          api.getSupportedTypes(),
-        ])
-        if (cancelled) return
-        setUser(me)
-        setNotebooks(list)
-        setTypes(t)
-        setActiveId((cur) => cur ?? list[0]?.id ?? null)
-      } catch (err) {
-        if (!cancelled) notify('error', err.message)
-      } finally {
-        if (!cancelled) setNbLoading(false)
-      }
-    })()
+      ; (async () => {
+        setNbLoading(true)
+        try {
+          const [me, list, t] = await Promise.all([
+            api.getMe(),
+            api.listNotebooks(),
+            api.getSupportedTypes(),
+          ])
+          if (cancelled) return
+          setUser(me)
+          setNotebooks(list)
+          setTypes(t)
+          setActiveId((cur) => cur ?? list[0]?.id ?? null)
+        } catch (err) {
+          if (!cancelled) notify('error', err.message)
+        } finally {
+          if (!cancelled) setNbLoading(false)
+        }
+      })()
     return () => {
       cancelled = true
     }
@@ -221,17 +222,17 @@ export default function App() {
     setConversations([])
     if (activeId == null) return
     let cancelled = false
-    ;(async () => {
-      setConvLoading(true)
-      try {
-        const list = await api.listConversations(activeId)
-        if (!cancelled) setConversations(list)
-      } catch (err) {
-        if (!cancelled) setChatError(err.message)
-      } finally {
-        if (!cancelled) setConvLoading(false)
-      }
-    })()
+      ; (async () => {
+        setConvLoading(true)
+        try {
+          const list = await api.listConversations(activeId)
+          if (!cancelled) setConversations(list)
+        } catch (err) {
+          if (!cancelled) setChatError(err.message)
+        } finally {
+          if (!cancelled) setConvLoading(false)
+        }
+      })()
     return () => {
       cancelled = true
     }
@@ -291,7 +292,7 @@ export default function App() {
         kind: 'infographic',
         title: info.title || `Infographic #${info.id}`,
         subtitle: info.source_filename
-          ? `Source: ${info.source_filename}`
+          ? `Source: ${displayFileName(info.source_filename)}`
           : info.created_at
             ? new Date(info.created_at).toLocaleString()
             : 'Saved in database',
@@ -316,7 +317,7 @@ export default function App() {
         items.push({
           key: `msg-ana-${m.id}`,
           kind: 'analysis',
-          title: srcName ? `Analysis · ${srcName}` : `Data Analysis #${m.id}`,
+          title: srcName ? `Analysis · ${displayFileName(srcName)}` : `Data Analysis #${m.id}`,
           subtitle: chartUrl
             ? `Chart + report · ${new Date(m.timestamp).toLocaleTimeString()}`
             : new Date(m.timestamp).toLocaleTimeString(),
@@ -409,12 +410,12 @@ export default function App() {
             .concat(
               res.assistant_message
                 ? [
-                    {
-                      ...res.assistant_message,
-                      feature: 'infographic',
-                      source_filename: targetDoc?.filename || res.sources?.[0] || null,
-                    },
-                  ]
+                  {
+                    ...res.assistant_message,
+                    feature: 'infographic',
+                    source_filename: targetDoc?.filename || res.sources?.[0] || null,
+                  },
+                ]
                 : []
             )
         )
@@ -524,14 +525,14 @@ export default function App() {
           .concat(
             res.assistant_message
               ? [
-                  {
-                    ...res.assistant_message,
-                    sources: res.sources,
-                    citations: res.assistant_message.citations?.length
-                      ? res.assistant_message.citations
-                      : res.citations || [],
-                  },
-                ]
+                {
+                  ...res.assistant_message,
+                  sources: res.sources,
+                  citations: res.assistant_message.citations?.length
+                    ? res.assistant_message.citations
+                    : res.citations || [],
+                },
+              ]
               : []
           )
       )
@@ -633,11 +634,12 @@ export default function App() {
     setDocs((l) => (l ? l.map((d) => (d.id === updated.id ? updated : d)) : l))
 
   const deleteDoc = async (d) => {
-    if (!window.confirm(`Delete "${d.filename}"?`)) return
+    const cleanName = displayFileName(d.filename)
+    if (!window.confirm(`Delete "${cleanName}"?`)) return
     try {
       await api.deleteDocument(d.id)
       setSelectedFileIds((prev) => prev.filter((id) => id !== d.id))
-      notify('success', `"${d.filename}" removed.`)
+      notify('success', `"${cleanName}" removed.`)
       loadDocs()
     } catch (err) {
       notify('error', err.message)
@@ -645,16 +647,18 @@ export default function App() {
   }
 
   const reindexDoc = async (d) => {
-    setUploadStatus({ state: 'indexing', text: `Indexing ${d.filename}...` })
+    const cleanName = displayFileName(d.filename)
+    setUploadStatus({ state: 'indexing', text: `Indexing ${cleanName}...` })
     try {
       const fresh = await api.reindexDocument(d.id)
+      const freshName = displayFileName(fresh.filename)
       replaceDoc(fresh)
       if (fresh.status === 'COMPLETED') {
         setSelectedFileIds((prev) => (prev.includes(fresh.id) ? prev : [...prev, fresh.id]))
-        setUploadStatus({ state: 'ready', text: `${fresh.filename} ready` })
+        setUploadStatus({ state: 'ready', text: `${freshName} ready` })
         setTimeout(() => setUploadStatus(null), 4000)
       } else {
-        setUploadStatus({ state: 'error', text: `${fresh.filename} failed` })
+        setUploadStatus({ state: 'error', text: `${freshName} failed` })
       }
     } catch (err) {
       setUploadStatus({ state: 'error', text: err.message })
@@ -683,27 +687,29 @@ export default function App() {
       for (const file of files) {
         const ext = (file.name.split('.').pop() || '').toLowerCase()
         const isSheet = SHEET_EXTS.has(ext)
+        const rawLabel = displayFileName(file.name)
         setUploadingName(file.name)
         setUploadStatus({
           state: 'indexing',
-          text: isSheet ? `Saving ${file.name} in DB...` : `Indexing ${file.name}...`,
+          text: isSheet ? `Saving ${rawLabel} in DB...` : `Indexing ${rawLabel}...`,
         })
         try {
           const doc = await api.uploadDocument(active.id, file, '', conv.id)
+          const docLabel = displayFileName(doc.filename)
           if (isSpreadsheetDoc(doc)) {
-            setUploadStatus({ state: 'ready', text: `${doc.filename} saved in DB` })
+            setUploadStatus({ state: 'ready', text: `${docLabel} saved in DB` })
           } else if (doc.status === 'COMPLETED' || doc.status === 'UPLOADED') {
             newlyIndexed.push(doc.id)
-            setUploadStatus({ state: 'ready', text: `${doc.filename} ready` })
+            setUploadStatus({ state: 'ready', text: `${docLabel} ready` })
           } else if (doc.status === 'FAILED') {
-            setUploadStatus({ state: 'error', text: `${doc.filename} indexing failed` })
-            notify('error', `${doc.filename}: ${doc.error || 'Indexing failed'}`)
+            setUploadStatus({ state: 'error', text: `${docLabel} indexing failed` })
+            notify('error', `${docLabel}: ${doc.error || 'Indexing failed'}`)
           } else {
-            setUploadStatus({ state: 'ready', text: `${doc.filename} (${doc.status})` })
+            setUploadStatus({ state: 'ready', text: `${docLabel} (${doc.status})` })
           }
         } catch (err) {
-          setUploadStatus({ state: 'error', text: `${file.name} failed` })
-          notify('error', `${file.name}: ${err.message}`)
+          setUploadStatus({ state: 'error', text: `${rawLabel} failed` })
+          notify('error', `${rawLabel}: ${err.message}`)
         }
       }
     } catch (err) {
@@ -766,11 +772,10 @@ export default function App() {
         <div
           role="alert"
           onClick={topBanner.clear}
-          className={`fixed top-3 left-1/2 -translate-x-1/2 z-50 flex max-w-2xl items-center gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-2xl shadow-black/80 backdrop-blur-md cursor-pointer ${
-            topBanner.type === 'error'
+          className={`fixed top-3 left-1/2 -translate-x-1/2 z-50 flex max-w-2xl items-center gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-2xl shadow-black/80 backdrop-blur-md cursor-pointer ${topBanner.type === 'error'
               ? 'border-red-500/60 bg-red-950/90 text-red-100'
               : 'border-[#3B82F6]/60 bg-[#14171F]/95 text-white'
-          }`}
+            }`}
         >
           <span className="shrink-0 font-bold">
             {topBanner.type === 'error' ? '✕' : '✓'}
