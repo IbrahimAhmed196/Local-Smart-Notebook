@@ -1,9 +1,10 @@
 import hashlib
 import json
+import os
+import urllib.error
+import urllib.request
 from pathlib import Path
 import numpy as np
-import torch
-from sentence_transformers import SentenceTransformer
 
 
 # ==========================================
@@ -16,13 +17,23 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 EMBEDDINGS_DIR = PROJECT_ROOT / "data" / "embeddings"
 
-MODEL_NAME = "nomic-ai/nomic-embed-text-v1.5"
+# nomic-embed-text in Ollama is nomic-embed-text-v1.5 (same model as before),
+# so the "search_document: " / "search_query: " prefixes are still required.
+MODEL_NAME = os.getenv("EMBED_MODEL", "nomic-embed-text")
 MODEL_KEY = "nomic"
+
+# Ollama server (same env var as retrieval.py)
+OLLAMA_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+OLLAMA_TIMEOUT = 300
+OLLAMA_KEEP_ALIVE = "30m"      # keep the embedding model loaded in VRAM between requests
+
+# If True, raise an error unless Ollama reports the model is loaded in GPU memory
+REQUIRE_GPU = True
 
 DOC_PREFIX = "search_document: "
 QUERY_PREFIX = "search_query: "
 
-DEFAULT_MAX_SEQ_LENGTH = 2048   # tokens; text beyond this is silently cut by the model
+DEFAULT_MAX_SEQ_LENGTH = 2048   # tokens (Ollama num_ctx); text beyond this is cut by the server
 DEFAULT_BATCH_SIZE = 8
 
 
@@ -88,40 +99,136 @@ def filter_embeddable(chunks: list[dict]) -> list[dict]:
 
 
 # ==========================================
-# 3. LOAD MODEL & GENERATE EMBEDDINGS
+# 3. OLLAMA EMBEDDER (runs on the GPU through the Ollama server)
 # ==========================================
 
+class OllamaEmbedder:
+    """Tiny client for Ollama's /api/embed endpoint."""
+
+    def __init__(self, base_url: str, model: str, max_seq_length: int):
+        self.base_url = base_url
+        self.model = model
+        self.max_seq_length = max_seq_length
+
+    # ---- low-level HTTP ----
+    def _request(self, path: str, payload: dict | None = None) -> dict:
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        req = urllib.request.Request(
+            f"{self.base_url}{path}",
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST" if payload is not None else "GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise RuntimeError(
+                    f"Ollama does not have the model '{self.model}'. "
+                    f"Run:  ollama pull {self.model}"
+                ) from e
+            raise RuntimeError(f"Ollama returned HTTP {e.code} for {path}: {e.read()[:300]!r}") from e
+        except urllib.error.URLError as e:
+            raise RuntimeError(
+                f"Could not reach Ollama at {self.base_url} (is `ollama serve` running?): {e}"
+            ) from e
+
+    # ---- embeddings ----
+    def encode(
+        self,
+        texts: list[str],
+        batch_size: int = DEFAULT_BATCH_SIZE,
+        normalize: bool = True,
+        show_progress: bool = False,
+    ) -> np.ndarray:
+        vectors = []
+        for start in range(0, len(texts), batch_size):
+            batch = texts[start:start + batch_size]
+            data = self._request("/api/embed", {
+                "model": self.model,
+                "input": batch,
+                "truncate": True,
+                "keep_alive": OLLAMA_KEEP_ALIVE,
+                "options": {"num_ctx": self.max_seq_length},
+            })
+            embs = data.get("embeddings")
+            if not embs or len(embs) != len(batch):
+                raise RuntimeError(
+                    f"Ollama returned {len(embs or [])} embeddings for {len(batch)} texts."
+                )
+            vectors.extend(embs)
+            if show_progress:
+                print(f"  embedded {min(start + batch_size, len(texts))}/{len(texts)}")
+
+        arr = np.asarray(vectors, dtype=np.float32)
+        if normalize:
+            norms = np.linalg.norm(arr, axis=1, keepdims=True)
+            arr = arr / np.clip(norms, 1e-12, None)
+        return arr
+
+    # ---- GPU check ----
+    def gpu_status(self) -> tuple[bool | None, str]:
+        """
+        Ask Ollama (/api/ps) where the model is loaded.
+        Returns (on_gpu, description). on_gpu is None if the model is not listed.
+        """
+        data = self._request("/api/ps")
+        wanted = self.model.split(":")[0]
+        for m in data.get("models", []):
+            name = (m.get("name") or m.get("model") or "")
+            if name.split(":")[0] == wanted:
+                size = int(m.get("size", 0))
+                vram = int(m.get("size_vram", 0))
+                mb = lambda x: f"{x / 1024 / 1024:.0f} MB"
+                if vram <= 0:
+                    return False, f"loaded on CPU only ({mb(size)} in RAM, 0 MB in VRAM)"
+                if vram < size:
+                    return True, f"PARTLY on GPU ({mb(vram)} of {mb(size)} in VRAM)"
+                return True, f"fully on GPU ({mb(vram)} in VRAM)"
+        return None, "model is not listed by Ollama /api/ps"
+
+    def assert_gpu(self) -> None:
+        on_gpu, info = self.gpu_status()
+        print(f"Ollama model '{self.model}': {info}")
+        if REQUIRE_GPU and on_gpu is False:
+            raise RuntimeError(
+                f"Ollama is running '{self.model}' on the CPU, but the GPU is required.\n"
+                "  - Check `nvidia-smi` and that the Ollama server sees your GPU "
+                "(look for 'inference compute' / 'library=cuda' in the Ollama server log).\n"
+                "  - Update the NVIDIA driver and restart Ollama.\n"
+                "  - Make sure no env var like CUDA_VISIBLE_DEVICES=-1 is set for the Ollama server."
+            )
+
+
 def load_nomic_model(
-    device: str | None = None,
     max_seq_length: int = DEFAULT_MAX_SEQ_LENGTH,
-) -> SentenceTransformer:
+) -> OllamaEmbedder:
     """
-    Load nomic-ai/nomic-embed-text-v1.5 using SentenceTransformer on GPU if available, else CPU.
+    Connect to the Ollama server, load nomic-embed-text with a warm-up request,
+    and verify it is running on the GPU.
     """
-    selected_device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"Loading '{MODEL_NAME}' on device: {selected_device}...")
+    print(f"Connecting to Ollama at {OLLAMA_URL} (model '{MODEL_NAME}')...")
+    embedder = OllamaEmbedder(OLLAMA_URL, MODEL_NAME, max_seq_length)
 
-    model = SentenceTransformer(
-        MODEL_NAME,
-        device=selected_device,
-        trust_remote_code=True,
-    )
-    model.max_seq_length = max_seq_length
+    # warm-up request: forces Ollama to load the model into memory
+    embedder.encode([f"{DOC_PREFIX}warm-up"], batch_size=1)
+    embedder.assert_gpu()
 
-    print(f"Model loaded successfully (max_seq_length={max_seq_length}).")
-    return model
+    print(f"Model ready (num_ctx={max_seq_length}).")
+    return embedder
 
 
-# Holds the single loaded model (loading nomic takes time and memory)
+# Holds the single embedder (the first call loads the model into VRAM)
 _model_cache = {"model": None}
 
 
-def get_model(max_seq_length: int = DEFAULT_MAX_SEQ_LENGTH) -> SentenceTransformer:
+def get_model(max_seq_length: int = DEFAULT_MAX_SEQ_LENGTH) -> OllamaEmbedder:
     """
-    Load the model ONCE and reuse it for every document and every query.
+    Create the Ollama embedder ONCE and reuse it for every document and query.
 
-    Calling this again with a different max_seq_length does NOT reload the
-    model: the limit is just an attribute, so we only update it.
+    Note: changing max_seq_length changes Ollama's num_ctx, which makes the
+    server reload the model on the next request.
     """
     if _model_cache["model"] is None:
         _model_cache["model"] = load_nomic_model(max_seq_length=max_seq_length)
@@ -156,33 +263,34 @@ def text_fingerprints(chunks: list[dict]) -> np.ndarray:
     )
 
 
-def check_truncation(model: SentenceTransformer, texts: list[str]) -> int:
+def check_truncation(model: OllamaEmbedder, texts: list[str]) -> int:
     """
-    Warn about chunks longer than the model limit.
-    Text beyond max_seq_length is NOT embedded, so the end of such a chunk
+    Warn about chunks that are probably longer than the model limit.
+    There is no local tokenizer any more, so this is an estimate
+    (about 3 characters per token is a safe lower bound).
+    Text beyond num_ctx is NOT embedded, so the end of such a chunk
     can never be found by search.
     """
-    encoded = model.tokenizer(texts, add_special_tokens=True, truncation=False)
-    lengths = [len(ids) for ids in encoded["input_ids"]]
-
-    too_long = sum(length > model.max_seq_length for length in lengths)
+    lengths = [len(text) for text in texts]
+    max_chars = model.max_seq_length * 3
+    too_long = sum(length > max_chars for length in lengths)
 
     print(
-        f"Tokens per chunk: min={min(lengths)}, "
+        f"Characters per chunk: min={min(lengths)}, "
         f"avg={sum(lengths) / len(lengths):.0f}, max={max(lengths)}"
     )
 
     if too_long:
         print(
-            f"WARNING: {too_long} chunks exceed {model.max_seq_length} tokens "
-            f"and will be truncated."
+            f"WARNING: {too_long} chunks may exceed {model.max_seq_length} tokens "
+            f"and could be truncated."
         )
 
     return too_long
 
 
 def encode_chunks(
-    model: SentenceTransformer,
+    model: OllamaEmbedder,
     chunks: list[dict],
     batch_size: int = DEFAULT_BATCH_SIZE,
     normalize: bool = True,
@@ -198,10 +306,9 @@ def encode_chunks(
     embeddings = model.encode(
         texts,
         batch_size=batch_size,
-        show_progress_bar=True,
-        normalize_embeddings=normalize,
-        convert_to_numpy=True,
-    ).astype(np.float32)
+        normalize=normalize,
+        show_progress=True,
+    )
 
     if embeddings.shape[0] != len(chunks):
         raise ValueError(
@@ -269,7 +376,7 @@ def save_embeddings(
                 "slide_number": chunk.get("slide_number"),
                 "captions": chunk.get("captions", []),
                 "model_key": MODEL_KEY,
-                "model_name": MODEL_NAME,
+                "model_name": f"ollama:{MODEL_NAME}",
                 "text": chunk.get("text", ""),
                 # Original text without the heading prefix: best for showing
                 # the user the source passage in citations.
@@ -314,7 +421,7 @@ def embeddings_are_current(
 
 def embed_query(
     query: str,
-    model: SentenceTransformer | None = None,
+    model: OllamaEmbedder | None = None,
     normalize: bool = True,
 ) -> np.ndarray:
     """
@@ -329,9 +436,9 @@ def embed_query(
 
     query_vec = model.encode(
         [f"{QUERY_PREFIX}{cleaned_query}"],
-        normalize_embeddings=normalize,
-        convert_to_numpy=True,
-    ).astype(np.float32)[0]
+        batch_size=1,
+        normalize=normalize,
+    )[0]
 
     return query_vec
 
@@ -345,7 +452,7 @@ def run_embedding_pipeline(
     batch_size: int = DEFAULT_BATCH_SIZE,
     max_seq_length: int = DEFAULT_MAX_SEQ_LENGTH,
     overwrite: bool = True,
-    model: SentenceTransformer | None = None,
+    model: OllamaEmbedder | None = None,
 ) -> dict:
     """
     Run the complete Nomic embedding stage for one document.

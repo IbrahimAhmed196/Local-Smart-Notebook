@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as api from '../services/api.js'
 import { btnPrimary } from '../ui.js'
 
+// Default mode is 'chat' (when no tool pill is toggled on).
+// Clicking an active tool pill toggles it off and returns to default Chat mode.
 const MODES = [
-  { id: 'chat', label: 'RAG Chat', icon: '💬' },
   { id: 'infographic', label: 'Infographic', icon: '🎨' },
   { id: 'presentation', label: 'Presentation', icon: '📊' },
   { id: 'analysis', label: 'Data Analysis', icon: '📈' },
@@ -147,8 +148,11 @@ export default function ChatInput({
     if (mode === 'analysis') {
       return 'Ask for insights, summaries, or charts from this spreadsheet...'
     }
-    return 'Ask a question across your selected sources...'
-  }, [disabled, mode])
+    if (selectedIndexedDocs.length === 0) {
+      return 'Ask anything (Pure Chat mode — no files selected)...'
+    }
+    return 'Ask a question strictly across your selected sources...'
+  }, [disabled, mode, selectedIndexedDocs.length])
 
   const submit = async (e) => {
     e.preventDefault()
@@ -177,19 +181,19 @@ export default function ChatInput({
       onSubmit={submit}
       className="rounded-2xl border border-[#1F2430] bg-[#14171F] p-3 shadow-xl shadow-black/50 space-y-2.5"
     >
-      {/* Top Row: Mode Selector Pills + Upload Status Pill */}
+      {/* Top Row: Optional Tool Mode Pills (Chat is the default when none is active) + Upload Status */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Workspace modes">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Studio tools">
           {MODES.map((m) => {
             const active = mode === m.id
             return (
               <button
                 key={m.id}
                 type="button"
-                role="tab"
-                aria-selected={active}
+                aria-pressed={active}
                 disabled={blocked}
-                onClick={() => setMode(m.id)}
+                title={active ? `Exit ${m.label} and return to Chat` : `Switch to ${m.label}`}
+                onClick={() => setMode((cur) => (cur === m.id ? 'chat' : m.id))}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition cursor-pointer disabled:opacity-40 ${
                   active
                     ? 'border-[#3B82F6] bg-[#2563EB] text-white shadow-sm'
@@ -198,6 +202,11 @@ export default function ChatInput({
               >
                 <span aria-hidden="true">{m.icon}</span>
                 <span>{m.label}</span>
+                {active && (
+                  <span aria-hidden="true" className="ml-0.5 text-white/80 hover:text-white">
+                    ×
+                  </span>
+                )}
               </button>
             )
           })}
@@ -229,31 +238,45 @@ export default function ChatInput({
       <div className="flex flex-wrap items-center gap-1.5 min-h-6 text-xs">
         {mode === 'chat' && (
           <>
-            {indexedDocs.length === 0 ? (
-              spreadsheetFiles.length > 0 ? (
-                <span className="flex flex-wrap items-center gap-2 text-[#9CA3AF]">
-                  <span>
-                    📊 {spreadsheetFiles.length} spreadsheet{spreadsheetFiles.length === 1 ? '' : 's'} saved in DB (not in RAG).
-                  </span>
+            {selectedIndexedDocs.length === 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#262B38] bg-[#161922] px-2.5 py-1 text-xs font-medium text-[#F4F4F5]">
+                  <span>💬</span>
+                  <span>Pure Chat Mode (no files selected)</span>
+                </span>
+                {indexedDocs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={selectAllIndexed}
+                    className="text-[11px] font-semibold text-[#60A5FA] hover:text-white underline cursor-pointer"
+                  >
+                    Select all ({indexedDocs.length}) for RAG
+                  </button>
+                )}
+                {indexedDocs.length === 0 && spreadsheetFiles.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setMode('analysis')}
-                    className="font-semibold text-[#60A5FA] hover:text-white underline cursor-pointer"
+                    className="text-[11px] font-semibold text-[#60A5FA] hover:text-white underline cursor-pointer"
                   >
                     Switch to 📈 Data Analysis →
                   </button>
-                </span>
-              ) : (
-                <span className="text-[#9CA3AF]">
-                  This chat has no RAG sources yet — upload a .pdf, .docx, or .txt file with <strong className="text-white">+</strong> or the right panel.
-                </span>
-              )
+                )}
+              </div>
             ) : allIndexedSelected ? (
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#3B82F6]/50 bg-[#2563EB]/15 px-2.5 py-1 text-xs font-medium text-white">
                 <span>📚</span>
                 <span>All Chat Sources ({indexedDocs.length})</span>
+                <button
+                  type="button"
+                  onClick={() => onChangeSelectedIds?.([])}
+                  title="Clear selection to switch to Pure Chat Mode"
+                  className="ml-1 text-[#9CA3AF] hover:text-white cursor-pointer"
+                >
+                  ×
+                </button>
               </span>
-            ) : selectedIndexedDocs.length > 0 ? (
+            ) : (
               <>
                 {selectedIndexedDocs.map((d) => (
                   <span
@@ -280,17 +303,6 @@ export default function ChatInput({
                   Select all ({indexedDocs.length})
                 </button>
               </>
-            ) : (
-              <span className="text-amber-300 flex items-center gap-2">
-                <span>No sources checked in Right Sidebar.</span>
-                <button
-                  type="button"
-                  onClick={selectAllIndexed}
-                  className="font-semibold text-[#3B82F6] hover:text-white underline cursor-pointer"
-                >
-                  Select all ({indexedDocs.length})
-                </button>
-              </span>
             )}
           </>
         )}

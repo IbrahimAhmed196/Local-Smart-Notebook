@@ -108,16 +108,26 @@ def ask_ai(
     conversation: Conversation = Depends(get_owned_conversation),
     db: Session = Depends(get_db),
 ):
-    """Save the user's message, answer from ChromaDB RAG chunks filtered by user_id
-    and optional file_id (`document_id`), and save the answer with source excerpts."""
-    target_ids = data.normalized_target_ids()
+    """Dual-mode chat endpoint:
+    - Branch A (len(selected_ids) > 0): Strict Multi-File RAG over selected_ids only.
+    - Branch B (len(selected_ids) == 0): Pure Conversational Chat (skips ChromaDB)."""
+    selected_ids: list[str] = []
+    if data.file_ids:
+        selected_ids = [
+            str(fid).strip()
+            for fid in data.file_ids
+            if fid is not None and str(fid).strip() not in ("", "all")
+        ]
+    elif data.file_id is not None and str(data.file_id).strip() not in ("", "all"):
+        selected_ids = [str(data.file_id).strip()]
+    selected_ids = list(dict.fromkeys(selected_ids))
+
     exchange = chat_service.ask(
         db,
         conversation,
         data.content,
         feature=data.feature or "chat",
-        document_id=data.document_id,
-        document_ids=target_ids or None,
+        document_ids=selected_ids,
     )
     return AskResponse(
         user_message=exchange.user_message,

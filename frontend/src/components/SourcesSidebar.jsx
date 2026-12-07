@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getBaseUrl } from '../services/api.js'
-import { btnPrimary } from '../ui.js'
 
 const fmtSize = (b) =>
   b < 1024 * 1024 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`
@@ -14,7 +13,7 @@ const STATUS_STYLE = {
 }
 
 const STATUS_TEXT = {
-  COMPLETED: 'Indexed',
+  COMPLETED: 'uploaded',
   PROCESSING: 'Processing',
   QUEUED: 'Processing',
   UPLOADED: 'Auto-Index',
@@ -56,7 +55,6 @@ export default function SourcesSidebar({
   onDownloadPresentation,
   onJumpToMessage,
 }) {
-  const fileInputRef = useRef(null)
   const selectAllRef = useRef(null)
   const [reindexingId, setReindexingId] = useState(null)
 
@@ -138,41 +136,9 @@ export default function SourcesSidebar({
 
       {/* Top Section: Notebook Sources */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div className="shrink-0 p-3 space-y-2.5 border-b border-[#1F2430]">
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept={accept}
-            className="hidden"
-            onChange={(e) => {
-              const picked = Array.from(e.target.files || [])
-              if (picked.length) onUpload?.(picked)
-              e.target.value = ''
-            }}
-          />
-
-          <button
-            type="button"
-            disabled={!notebook || uploading}
-            onClick={() => fileInputRef.current?.click()}
-            className={`${btnPrimary} w-full flex items-center justify-center gap-2 py-2.5`}
-          >
-            {uploading ? (
-              <>
-                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                <span className="truncate">Indexing {uploadingName || 'source'}…</span>
-              </>
-            ) : (
-              <>
-                <span className="text-base leading-none">+</span>
-                <span>Upload Source</span>
-              </>
-            )}
-          </button>
-
-          {/* Master Select All Bar (RAG documents only; spreadsheets are DB-only) */}
-          {notebook && selectableDocs.length > 0 && (
+        {/* Master Select All Bar (RAG documents only; spreadsheets are DB-only) */}
+        {notebook && selectableDocs.length > 0 && (
+          <div className="shrink-0 p-3 border-b border-[#1F2430]">
             <div className="flex items-center justify-between gap-2 rounded-lg border border-[#262B38] bg-[#14171F] px-2.5 py-1.5 text-xs">
               <label className="flex items-center gap-2 cursor-pointer select-none text-[#F4F4F5] font-medium">
                 <input
@@ -189,20 +155,14 @@ export default function SourcesSidebar({
                 {checkedCount}/{selectableDocs.length} connected
               </span>
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Independently Scrollable Sources List */}
         <div className="custom-scroll flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
           {!notebook && (
             <p className="text-xs text-[#9CA3AF] text-center py-6">
               Select or create a notebook on the left to manage sources.
-            </p>
-          )}
-
-          {error && (
-            <p className="rounded-lg border border-red-500/40 bg-red-950/60 px-2.5 py-2 text-xs text-red-200">
-              ✕ {error}
             </p>
           )}
 
@@ -225,7 +185,7 @@ export default function SourcesSidebar({
 
           {notebook && allDocs.length === 0 && !loading && !uploading && (
             <div className="rounded-xl border border-dashed border-[#262B38] px-3 py-6 text-center text-xs text-[#9CA3AF]">
-              This chat has no files yet. Upload sources above or drop files into chat — files are private to each chat.
+              This chat has no files yet. Click <strong className="text-white">+</strong> in the chat input or drag &amp; drop files into chat — files are private to each chat.
             </div>
           )}
 
@@ -239,11 +199,10 @@ export default function SourcesSidebar({
               <div
                 key={d.id}
                 style={isChecked ? { backgroundColor: 'rgba(37, 99, 235, 0.12)' } : undefined}
-                className={`group rounded-xl border p-2.5 text-xs transition-all ${
-                  isChecked
-                    ? 'border-[#3B82F6]'
-                    : 'border-[#262B38] bg-[#161922] hover:border-[#3B82F6]/50'
-                }`}
+                className={`group rounded-xl border p-2.5 text-xs transition-all ${isChecked
+                  ? 'border-[#3B82F6]'
+                  : 'border-[#262B38] bg-[#161922] hover:border-[#3B82F6]/50'
+                  }`}
               >
                 <div className="flex items-start gap-2.5">
                   {isSheet ? (
@@ -273,14 +232,13 @@ export default function SourcesSidebar({
                         {d.filename}
                       </span>
                       <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ${
-                          isSheet
-                            ? STATUS_STYLE.COMPLETED
-                            : STATUS_STYLE[d.status] || STATUS_STYLE.UPLOADED
-                        }`}
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ${isSheet
+                          ? STATUS_STYLE.COMPLETED
+                          : STATUS_STYLE[d.status] || STATUS_STYLE.UPLOADED
+                          }`}
                       >
                         {isSheet
-                          ? 'Saved in DB'
+                          ? 'uploaded'
                           : isBusy
                             ? 'Processing'
                             : STATUS_TEXT[d.status] || d.status}

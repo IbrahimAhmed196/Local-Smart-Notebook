@@ -418,6 +418,7 @@ export default function MessageBubble({ message, onDownloadPresentation }) {
     parsedAnalysisFile ||
     null
 
+  const [sourcesOpen, setSourcesOpen] = useState(false)
   const [expandedMap, setExpandedMap] = useState({})
   const [highlightedNum, setHighlightedNum] = useState(null)
 
@@ -449,10 +450,13 @@ export default function MessageBubble({ message, onDownloadPresentation }) {
   }
 
   const jumpToSource = (n) => {
+    setSourcesOpen(true)
     setExpandedMap((prev) => ({ ...prev, [n]: true }))
     setHighlightedNum(n)
-    const el = document.getElementById(`msg-${message.id}-src-${n}`)
-    el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    requestAnimationFrame(() => {
+      const el = document.getElementById(`msg-${message.id}-src-${n}`)
+      el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    })
     setTimeout(() => {
       setHighlightedNum((cur) => (cur === n ? null : cur))
     }, 1800)
@@ -560,30 +564,53 @@ export default function MessageBubble({ message, onDownloadPresentation }) {
           )}
 
           {!mine && citations.length > 0 && (
-            <div className="mt-3.5 space-y-2 border-t border-[#262B38] pt-3">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#9CA3AF]">
-                Sources
-              </p>
-              <div className="space-y-2">
-                {citations.map((c) => {
-                  const n = Number(c.n)
-                  return (
-                    <CitationCard
-                      key={`${c.n}-${c.chunk_id || c.filename}`}
-                      domId={`msg-${message.id}-src-${n}`}
-                      citation={c}
-                      expanded={Boolean(expandedMap[n])}
-                      highlighted={highlightedNum === n}
-                      onToggle={() => toggleSource(n)}
-                    />
-                  )
-                })}
-              </div>
+            <div className="mt-3.5 border-t border-[#262B38] pt-2.5">
+              <button
+                type="button"
+                onClick={() => setSourcesOpen((open) => !open)}
+                aria-expanded={sourcesOpen}
+                className="group inline-flex items-center gap-1.5 rounded-lg px-2 py-1 -ml-2 text-[11px] font-semibold uppercase tracking-wider text-[#9CA3AF] transition hover:bg-[#111318] hover:text-white cursor-pointer"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  className={`h-3.5 w-3.5 shrink-0 text-[#3B82F6] transition-transform duration-150 ${
+                    sourcesOpen ? 'rotate-90' : ''
+                  }`}
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 3.5L10.5 8 6 12.5" />
+                </svg>
+                <span>Sources ({citations.length})</span>
+              </button>
+
+              {sourcesOpen && (
+                <div className="mt-2 space-y-2">
+                  {citations.map((c) => {
+                    const n = Number(c.n)
+                    return (
+                      <CitationCard
+                        key={`${c.n}-${c.chunk_id || c.filename}`}
+                        domId={`msg-${message.id}-src-${n}`}
+                        citation={c}
+                        expanded={Boolean(expandedMap[n])}
+                        highlighted={highlightedNum === n}
+                        onToggle={() => toggleSource(n)}
+                      />
+                    )
+                  })}
+                </div>
+              )}
             </div>
           )}
 
           <p className={`mt-1.5 text-[11px] ${mine ? 'text-blue-200' : 'text-[#9CA3AF]'}`}>
-            #{message.id} · {new Date(message.timestamp).toLocaleTimeString()}
+            {new Date(message.timestamp).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
           </p>
         </div>
       </div>

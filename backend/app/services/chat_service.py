@@ -8,6 +8,7 @@ saves the answer together with the exact source passages (`citations`).
 """
 import asyncio
 import logging
+import math
 from dataclasses import dataclass, field
 
 from sqlalchemy import func, select
@@ -32,6 +33,22 @@ SYSTEM_PROMPT = """You are the assistant of a personal notebook app. Answer the 
 - Use the earlier messages of the conversation to understand follow-up questions."""
 
 NO_DOCUMENTS_NOTE = "The notebook has no readable uploaded documents, so answer from general knowledge."
+
+STRICT_RAG_SYSTEM_PROMPT = """You are a precise research assistant. Answer the user's question STRICTLY using ONLY the provided document excerpts below.
+Rules:
+- Do NOT use external knowledge or make assumptions beyond what is explicitly stated in the provided excerpts.
+- Synthesize information across the provided excerpts when multiple sources are relevant, and cite them using [1], [2], etc.
+- If the answer cannot be found in the provided excerpts, reply clearly: "I couldn't find information about this in the selected document(s)." """
+
+STRICT_NO_EVIDENCE_REPLY = "I couldn't find information about this in the selected document(s)."
+
+PURE_CHAT_SYSTEM_PROMPT = """You are a helpful, intelligent AI assistant inside Local Smart Notebook.
+Engage in a natural, helpful conversation with the user using the ongoing chat history and your general knowledge."""
+
+RAG_TOP_K_CHUNKS = 10
+PURE_CHAT_REPLY_RESERVE_TOKENS = 1024   # headroom inside num_ctx for the assistant's reply
+MIN_PARTIAL_MESSAGE_TOKENS = 64         # minimum remaining room to pack a partial boundary message
+CHATML_FRAMING_TOKENS = 6               # <|im_start|>role\n ... <|im_end|>\n overhead per message
 
 
 def create_conversation(
@@ -164,14 +181,87 @@ def get_chat_client() -> OllamaChatClient:
     )
 
 
-def _recent_history(db: Session, conversation: Conversation, before_id: int) -> list[dict]:
-    """The last N messages of the chat that came before the new question."""
+def _estimate_message_tokens(content: str) -> int:
+    """Conservative token estimate across Latin & Arabic/UTF-8 text plus ChatML framing."""
+    utf8_bytes = len((content or "").encode("utf-8"))
+    return math.ceil(utf8_bytes / 3.5) + CHATML_FRAMING_TOKENS
+
+
+def _truncate_to_token_budget(content: str, token_budget: int) -> str:
+    """Truncate an oversized single message (keeping its newest tail) to fit `token_budget`."""
+    usable_tokens = max(token_budget - CHATML_FRAMING_TOKENS - 4, 32)
+    max_bytes = int(usable_tokens * 3.5)
+    raw = (content or "").encode("utf-8")
+    if len(raw) <= max_bytes:
+        return content or ""
+    tail = raw[-max_bytes:].decode("utf-8", errors="ignore").lstrip()
+    return f"…{tail}"
+
+
+def _history_fitting_context(
+    db: Session,
+    conversation: Conversation,
+    before_id: int,
+    token_budget: int,
+) -> list[dict]:
+    """Select history by message date (`Message.timestamp` newest-first) until `token_budget` is full.
+
+    1. Queries all messages of `conversation.id` (excluding `before_id`) ordered strictly by
+       `Message.timestamp.desc(), Message.id.desc()` (newest date first).
+    2. Packs newest messages first until `token_budget` is full (truncating the boundary message
+       if room remains so the context window is utilized completely).
+    3. Reverses the selected newest slice into chronological order (`oldest kept -> newest`) so
+       conversational turns read naturally right before the current user question.
+    """
+    if token_budget <= 0:
+        return []
+
     rows = list(
         db.scalars(
             select(Message)
-            .where(Message.conversation_id == conversation.id, Message.id < before_id)
-            .order_by(Message.id.desc())
-            .limit(settings.chat_history_messages)
+            .where(Message.conversation_id == conversation.id, Message.id != before_id)
+            .order_by(Message.timestamp.desc(), Message.id.desc())
+        )
+    )
+
+    kept: list[dict] = []
+    used_tokens = 0
+    for msg in rows:
+        role = "user" if msg.sender == USER_SENDER else "assistant"
+        cost = _estimate_message_tokens(msg.content)
+        if used_tokens + cost <= token_budget:
+            kept.append({"role": role, "content": msg.content})
+            used_tokens += cost
+            continue
+
+        remaining = token_budget - used_tokens
+        if not kept or remaining >= MIN_PARTIAL_MESSAGE_TOKENS:
+            kept.append(
+                {
+                    "role": role,
+                    "content": _truncate_to_token_budget(msg.content, max(remaining, 48)),
+                }
+            )
+        break
+
+    kept.reverse()
+    return kept
+
+
+def _recent_history(
+    db: Session,
+    conversation: Conversation,
+    before_id: int,
+    limit: int | None = None,
+) -> list[dict]:
+    """The newest messages of the chat by `Message.timestamp` before the new question."""
+    max_msgs = limit if limit is not None else settings.chat_history_messages
+    rows = list(
+        db.scalars(
+            select(Message)
+            .where(Message.conversation_id == conversation.id, Message.id != before_id)
+            .order_by(Message.timestamp.desc(), Message.id.desc())
+            .limit(max_msgs)
         )
     )
     rows.reverse()
@@ -205,8 +295,9 @@ def _answer_with_rag(
     conversation: Conversation,
     question: str,
     target_doc_ids: list[int],
+    before_msg_id: int,
 ) -> tuple[str, list[str], list[dict], bool, float]:
-    """Retrieve top-k chunks strictly within `conversation.id` (never sharing files across chats)."""
+    """Branch A: Strict Multi-File RAG filtered exclusively to `target_doc_ids`."""
     from app.services import rag_service
 
     user_id = conversation.notebook.user_id
@@ -218,33 +309,77 @@ def _answer_with_rag(
         user_id,
         notebook_id,
         conversation_id=conv_id,
-        document_ids=target_doc_ids or None,
+        document_ids=target_doc_ids,
     )
     result = rag_service.retrieve(
         question,
         user_id=user_id,
         notebook_id=notebook_id,
         conversation_id=conv_id,
-        document_ids=target_doc_ids or None,
+        document_ids=target_doc_ids,
+        top_k=RAG_TOP_K_CHUNKS,
     )
-    no_ev = rag_service.no_evidence_answer()
     if not result.has_evidence:
-        return no_ev, [], [], False, result.best_score
+        return STRICT_NO_EVIDENCE_REPLY, [], [], False, result.best_score
 
-    prompt = rag_service.build_messages(result)
-    if prompt is None:
-        return no_ev, [], [], False, result.best_score
+    num_ctx = settings.chat_num_ctx
+    excerpts = rag_service._rag()["retrieval"].format_context(result)
+    user_turn_content = (
+        f"Document Excerpts:\n{excerpts}\n\n"
+        f"Question: {question}\n\n"
+        "Answer strictly from the excerpts above, citing sources as [1], [2], etc."
+    )
+    sys_content = STRICT_RAG_SYSTEM_PROMPT.strip()
+    rag_fixed_tokens = (
+        _estimate_message_tokens(sys_content)
+        + _estimate_message_tokens(user_turn_content)
+        + PURE_CHAT_REPLY_RESERVE_TOKENS
+    )
+    rag_history_budget = max(num_ctx - rag_fixed_tokens, 0)
+
+    prompt: list[dict] = [{"role": "system", "content": sys_content}]
+    prompt.extend(_history_fitting_context(db, conversation, before_msg_id, rag_history_budget))
+    prompt.append({"role": "user", "content": user_turn_content})
 
     raw = get_chat_client().chat(
         prompt,
         temperature=settings.rag_temperature,
-        num_ctx=settings.chat_num_ctx,
+        num_ctx=num_ctx,
     )
-    answer = (raw or "").strip() or no_ev
-    found = answer != no_ev
+    answer = (raw or "").strip() or STRICT_NO_EVIDENCE_REPLY
+    found = answer != STRICT_NO_EVIDENCE_REPLY
     cites = rag_service.citations(result) if found else []
     sources = list(dict.fromkeys(c["filename"] for c in cites))
     return answer, sources, cites, found, result.best_score
+
+
+def _answer_pure_chat(
+    db: Session,
+    conversation: Conversation,
+    question: str,
+    before_msg_id: int,
+) -> str:
+    """Branch B: Pure Conversational Chat (bypasses ChromaDB completely).
+
+    Sends EVERY message in this chat that fits inside `settings.chat_num_ctx`
+    (reserving headroom for the system prompt, the new user question, and the reply).
+    """
+    num_ctx = settings.chat_num_ctx
+    fixed_tokens = (
+        _estimate_message_tokens(PURE_CHAT_SYSTEM_PROMPT)
+        + _estimate_message_tokens(question)
+        + PURE_CHAT_REPLY_RESERVE_TOKENS
+    )
+    history_budget = max(num_ctx - fixed_tokens, 256)
+
+    prompt: list[dict] = [{"role": "system", "content": PURE_CHAT_SYSTEM_PROMPT}]
+    prompt.extend(_history_fitting_context(db, conversation, before_msg_id, history_budget))
+    prompt.append({"role": "user", "content": question})
+    return get_chat_client().chat(
+        prompt,
+        temperature=settings.chat_temperature,
+        num_ctx=num_ctx,
+    )
 
 
 def ask(
@@ -387,9 +522,15 @@ def ask(
 
     try:
         if settings.rag_enabled:
-            answer, sources, cites, found, best_score = _answer_with_rag(
-                db, conversation, content, target_ids
-            )
+            if len(target_ids) > 0:
+                # Branch A: 1+ files selected -> Strict Selected-Files RAG
+                answer, sources, cites, found, best_score = _answer_with_rag(
+                    db, conversation, content, target_ids, user_message.id
+                )
+            else:
+                # Branch B: 0 files selected -> Pure Conversational Chat (no ChromaDB)
+                answer = _answer_pure_chat(db, conversation, content, user_message.id)
+                sources, cites, found, best_score = [], [], True, 0.0
         else:
             prompt, sources = build_prompt(db, conversation, content, user_message.id)
             answer = get_chat_client().chat(

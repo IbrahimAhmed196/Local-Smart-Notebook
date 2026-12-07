@@ -13,7 +13,7 @@ const STATUS_LABEL = {
   UPLOADED: 'Processing',
   QUEUED: 'Processing',
   PROCESSING: 'Processing',
-  COMPLETED: 'Indexed',
+  COMPLETED: 'uploaded',
   FAILED: 'Failed',
 }
 
@@ -48,9 +48,8 @@ function DocItem({ d, selected, onSelectForChat, onReindex, onDownload, onDelete
 
   return (
     <li
-      className={`rounded-lg border p-3 text-sm ${
-        selected ? 'border-[#3B82F6] bg-[#2563EB]/12' : 'border-[#262B38] bg-[#161922]'
-      }`}
+      className={`rounded-lg border p-3 text-sm ${selected ? 'border-[#3B82F6] bg-[#2563EB]/12' : 'border-[#262B38] bg-[#161922]'
+        }`}
     >
       <div className="flex items-start justify-between gap-2">
         <p className="font-medium text-white break-all">{d.filename}</p>

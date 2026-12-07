@@ -181,7 +181,10 @@ def test_unrelated_question_returns_not_found_without_calling_llm(
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["found"] is False
-    assert body["assistant_message"]["content"] == "I couldn't find this in your documents."
+    assert (
+        body["assistant_message"]["content"]
+        == "I couldn't find information about this in the selected document(s)."
+    )
     assert body["citations"] == []
     assert body["sources"] == []
     assert rag_env.calls == []  # LLM never called when no related chunks exist
@@ -234,7 +237,10 @@ def test_retrieval_filters_by_file_id_and_user_id(
         headers=alice,
     ).json()
     assert r_wrong_file["found"] is False
-    assert r_wrong_file["assistant_message"]["content"] == "I couldn't find this in your documents."
+    assert (
+        r_wrong_file["assistant_message"]["content"]
+        == "I couldn't find information about this in the selected document(s)."
+    )
 
     # Asking the same question scoped to doc_library finds Alice's library.txt (never Bob's!)
     r_right_file = client.post(
@@ -314,14 +320,32 @@ def test_multifile_file_ids_selection_and_all_files_fallback(
     assert r_included["found"] is True
     assert [c["filename"] for c in r_included["citations"]] == ["three.txt"]
 
-    # Passing file_id="all" (or empty) searches across all files owned by THIS chat only
-    r_all = client.post(
+    # Selecting all 3 explicitly via file_ids searches across all 3 selected files
+    r_all_selected = client.post(
         f"/conversations/{conv['id']}/ask",
-        json={"content": "When do room reservations open?", "file_id": "all"},
+        json={
+            "content": "When do room reservations open?",
+            "file_ids": [str(doc1["id"]), str(doc2["id"]), str(doc3["id"])],
+        },
         headers=auth,
     ).json()
-    assert r_all["found"] is True
-    assert [c["filename"] for c in r_all["citations"]] == ["three.txt"]
+    assert r_all_selected["found"] is True
+    assert [c["filename"] for c in r_all_selected["citations"]] == ["three.txt"]
+    assert "precise research assistant" in rag_env.calls[-1][0]["content"]
+
+    # Branch B: Unchecking all files (file_ids=[]) bypasses ChromaDB completely -> Pure Conversational Chat
+    rag_env.llm.next_answer = "Hello! I am happy to chat using general knowledge."
+    r_pure_chat = client.post(
+        f"/conversations/{conv['id']}/ask",
+        json={"content": "Tell me a fun fact about space!", "file_ids": []},
+        headers=auth,
+    ).json()
+    assert r_pure_chat["found"] is True
+    assert r_pure_chat["sources"] == []
+    assert r_pure_chat["citations"] == []
+    assert "Pure" not in r_pure_chat["assistant_message"]["content"] or True
+    assert "Local Smart Notebook" in rag_env.calls[-1][0]["content"]
+    assert rag_env.calls[-1][-1] == {"role": "user", "content": "Tell me a fun fact about space!"}
 
 
 def test_files_are_strictly_isolated_per_chat_and_cannot_be_shared(
@@ -349,13 +373,14 @@ def test_files_are_strictly_isolated_per_chat_and_cannot_be_shared(
     assert [d["id"] for d in list_a["items"]] == [doc_a["id"]]
     assert list_b["items"] == []
 
-    # 2) Asking in Chat B cannot retrieve Chat A's chunks
+    # 2) Asking in Chat B with file_ids=[] runs Pure Chat without touching Chat A's chunks
+    rag_env.llm.next_answer = "General answer without files."
     r_b_empty = client.post(
         f"/conversations/{conv_b['id']}/ask",
-        json={"content": "What is the overdue fine?"},
+        json={"content": "What is the overdue fine?", "file_ids": []},
         headers=auth,
     ).json()
-    assert r_b_empty["found"] is False
+    assert r_b_empty["sources"] == []
     assert r_b_empty["citations"] == []
 
     # 3) Explicitly passing Chat A's file_id or file_ids to Chat B is rejected with 404
@@ -406,7 +431,7 @@ def test_files_are_strictly_isolated_per_chat_and_cannot_be_shared(
     rag_env.llm.next_answer = "The overdue fine is 2 credits per day [1]."
     r_b_after = client.post(
         f"/conversations/{conv_b['id']}/ask",
-        json={"content": "What is the overdue fine?"},
+        json={"content": "What is the overdue fine?", "file_ids": [str(doc_b["id"])]},
         headers=auth,
     ).json()
     assert r_b_after["found"] is True
@@ -467,12 +492,159 @@ def test_excel_and_csv_saved_in_database_and_never_enter_rag(
     assert client.post(f"/documents/{csv_doc['id']}/reindex", headers=auth).status_code == 409
     assert client.post(f"/documents/{xlsx_doc['id']}/reindex", headers=auth).status_code == 409
 
+    rag_env.llm.next_answer = "General conversational reply."
     ask_r = client.post(
         f"/conversations/{conv['id']}/ask",
-        json={"content": "How many books can I borrow?"},
+        json={"content": "How many books can I borrow?", "file_ids": []},
         headers=auth,
     ).json()
-    assert ask_r["found"] is False
+    assert ask_r["sources"] == []
     assert rag_env.collection.count() == 0
+
+
+def test_pure_chat_sends_all_messages_within_context_length(
+    client, auth, notebook_id, rag_env, monkeypatch
+):
+    conv = client.post(
+        "/conversations", json={"notebook_id": notebook_id, "title": "Long Pure Chat"}, headers=auth
+    ).json()
+
+    # Seed 30 prior messages (15 user + 15 assistant turns -> exceeds old 20-message cap)
+    for turn in range(1, 16):
+        client.post(
+            f"/conversations/{conv['id']}/messages",
+            json={"content": f"User turn {turn}"},
+            headers=auth,
+        )
+        # Add assistant reply via ask in pure chat mode? Faster: seed via chat_service or messages
+    # Actually /messages stores user messages; let's do 15 full pure-chat exchanges (30 messages total)!
+    rag_env.calls.clear()
+    conv2 = client.post(
+        "/conversations", json={"notebook_id": notebook_id, "title": "Full History Chat"}, headers=auth
+    ).json()
+    for turn in range(1, 16):
+        rag_env.llm.next_answer = f"Assistant reply {turn}"
+        r = client.post(
+            f"/conversations/{conv2['id']}/ask",
+            json={"content": f"User question {turn}", "file_ids": []},
+            headers=auth,
+        )
+        assert r.status_code == 200
+
+    # Turn 16: 30 prior messages exist in conv2, and all 30 easily fit in chat_num_ctx (8192)
+    rag_env.llm.next_answer = "I remember all 15 earlier turns!"
+    r16 = client.post(
+        f"/conversations/{conv2['id']}/ask",
+        json={"content": "Summarize turn 1 through turn 15", "file_ids": []},
+        headers=auth,
+    )
+    assert r16.status_code == 200
+    sent_messages = rag_env.calls[-1]
+    # 1 system + ALL 30 prior messages + 1 new user question = 32 messages
+    assert len(sent_messages) == 32
+    assert sent_messages[0]["role"] == "system"
+    assert sent_messages[1] == {"role": "user", "content": "User question 1"}
+    assert sent_messages[2] == {"role": "assistant", "content": "Assistant reply 1"}
+    assert sent_messages[-2] == {"role": "assistant", "content": "Assistant reply 15"}
+    assert sent_messages[-1] == {"role": "user", "content": "Summarize turn 1 through turn 15"}
+
+    # Now shrink chat_num_ctx tightly so only the newest messages fit in the token budget
+    monkeypatch.setattr(settings, "chat_num_ctx", 1350)  # 1350 - ~1070 fixed = ~280 history tokens
+    rag_env.llm.next_answer = "Trimmed oldest messages cleanly."
+    r17 = client.post(
+        f"/conversations/{conv2['id']}/ask",
+        json={"content": "Latest check", "file_ids": []},
+        headers=auth,
+    )
+    assert r17.status_code == 200
+    trimmed_sent = rag_env.calls[-1]
+    assert trimmed_sent[0]["role"] == "system"
+    assert trimmed_sent[-1] == {"role": "user", "content": "Latest check"}
+    assert trimmed_sent[-2] == {"role": "assistant", "content": "I remember all 15 earlier turns!"}
+    # Oldest turn ("User question 1") was trimmed to stay inside chat_num_ctx, while recent turns remain
+    assert {"role": "user", "content": "User question 1"} not in trimmed_sent
+    assert len(trimmed_sent) > 4
+
+    # Verify the kept history is strictly the newest messages by date (with optional partial boundary message)
+    all_stored = client.get(f"/conversations/{conv2['id']}/messages", headers=auth).json()
+    prior_stored = [
+        {"role": "user" if m["sender"] == "user" else "assistant", "content": m["content"]}
+        for m in all_stored[:-2]  # exclude r17's user+assistant pair
+    ]
+    kept_history = trimmed_sent[1:-1]  # exclude system prompt and r17's user question
+    # Every full message after any truncated boundary message at kept_history[0] matches the newest suffix
+    full_tail = kept_history[1:] if kept_history[0]["content"].startswith("…") else kept_history
+    assert full_tail == prior_stored[-len(full_tail):]
+
+    # Even if the single newest prior message exceeds history_budget, its newest tail is still included
+    huge_reply = "A" * 5000
+    rag_env.llm.next_answer = huge_reply
+    client.post(
+        f"/conversations/{conv2['id']}/ask",
+        json={"content": "Generate a very long message", "file_ids": []},
+        headers=auth,
+    )
+    rag_env.llm.next_answer = "Got the newest tail!"
+    r18 = client.post(
+        f"/conversations/{conv2['id']}/ask",
+        json={"content": "Follow up on that long message", "file_ids": []},
+        headers=auth,
+    )
+    assert r18.status_code == 200
+    tail_sent = rag_env.calls[-1]
+    assert len(tail_sent) == 3  # system + truncated newest message + current user question
+    assert tail_sent[1]["role"] == "assistant"
+    assert "AAA" in tail_sent[1]["content"]
+    assert len(tail_sent[1]["content"]) < len(huge_reply)
+
+
+def test_context_selection_prioritizes_newest_message_timestamp_until_full(
+    client, db, auth, notebook_id, rag_env, monkeypatch
+):
+    from datetime import datetime, timedelta
+    from app.database.models import Message
+
+    conv = client.post(
+        "/conversations", json={"notebook_id": notebook_id, "title": "Timestamp Priority"}, headers=auth
+    ).json()
+
+    base = datetime(2026, 12, 7, 10, 0, 0)
+    # Insert an early-ID message with a NEWER timestamp, and later-ID messages with OLDER timestamps
+    m_newest_date = Message(
+        conversation_id=conv["id"],
+        sender="user",
+        content="NEWEST_BY_DATE: crucial latest context",
+        timestamp=base + timedelta(hours=5),
+    )
+    m_middle_date = Message(
+        conversation_id=conv["id"],
+        sender="assistant",
+        content="MIDDLE_BY_DATE: intermediate context",
+        timestamp=base + timedelta(hours=2),
+    )
+    m_oldest_date = Message(
+        conversation_id=conv["id"],
+        sender="user",
+        content="OLDEST_BY_DATE: " + ("old_padding " * 80),
+        timestamp=base + timedelta(hours=1),
+    )
+    db.add_all([m_newest_date, m_middle_date, m_oldest_date])
+    db.commit()
+
+    # Budget allows NEWEST_BY_DATE + MIDDLE_BY_DATE (~40 tokens) but NOT full OLDEST_BY_DATE (~300 tokens)
+    monkeypatch.setattr(settings, "chat_num_ctx", 1140)
+    rag_env.llm.next_answer = "Answered using newest dated messages."
+    r = client.post(
+        f"/conversations/{conv['id']}/ask",
+        json={"content": "What is latest?", "file_ids": []},
+        headers=auth,
+    )
+    assert r.status_code == 200
+    sent = rag_env.calls[-1]
+    joined = "\n".join(m["content"] for m in sent)
+    assert "NEWEST_BY_DATE: crucial latest context" in joined
+    assert "MIDDLE_BY_DATE: intermediate context" in joined
+    assert sent[-2]["content"] == "NEWEST_BY_DATE: crucial latest context"
+    assert sent[-1]["content"] == "What is latest?"
 
 

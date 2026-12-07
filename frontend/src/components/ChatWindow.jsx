@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import ChatInput from './ChatInput.jsx'
 import MessageBubble from './MessageBubble.jsx'
-import { btnGhost, errorBox } from '../ui.js'
+import { btnGhost } from '../ui.js'
 
 export default function ChatWindow({
   notebook,
   conversation,
   messages,
   loading,
-  error,
   sending,
   onSend,
   onRefresh,
@@ -176,15 +175,13 @@ export default function ChatWindow({
             </p>
           )}
 
-          {error && <p className={errorBox}>✕ {error}</p>}
-
           {notebook && !conversation && (
             <div className="rounded-2xl border border-dashed border-[#262B38] bg-[#111318]/70 px-6 py-8 text-center">
               <p className="text-sm font-medium text-white">
                 Upload sources &amp; choose a mode below
               </p>
               <p className="mt-1 text-xs text-[#9CA3AF]">
-                Drag &amp; drop files here or click <strong className="text-white">+ Upload Source</strong> on the right — documents (.pdf, .docx, .txt) are indexed into ChromaDB for RAG, while spreadsheets (.xlsx, .csv) are saved directly in the database for Data Analysis.
+                Drag &amp; drop files here or click <strong className="text-white">+</strong> below — documents (.pdf, .docx, .txt) are indexed into ChromaDB for RAG, while spreadsheets (.xlsx, .csv) are saved directly in the database for Data Analysis.
               </p>
             </div>
           )}

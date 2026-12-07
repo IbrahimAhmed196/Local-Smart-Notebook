@@ -352,19 +352,6 @@ export default function App() {
 
     const allDocs = docs || []
     const usableDocs = allDocs.filter(isRagUsableDoc)
-    const sheetDocs = allDocs.filter(isSpreadsheetDoc)
-
-    if (mode === 'chat' && usableDocs.length === 0 && sheetDocs.length > 0) {
-      setChatError(
-        'Excel and CSV files are saved directly in the database (not RAG). Switch to "📈 Data Analysis" to query your spreadsheet, or upload a .pdf, .docx, or .txt file for RAG Chat.'
-      )
-      return false
-    }
-
-    if (mode === 'chat' && usableDocs.length > 0 && selectedFileIds.length === 0) {
-      setChatError('Select at least one RAG document in the Right Sidebar before asking a question.')
-      return false
-    }
 
     setSending(true)
     setChatError('')
@@ -521,13 +508,12 @@ export default function App() {
         return true
       }
 
-      // 4) RAG CHAT MODE (connected to all notebook files when all are selected)
-      const allSelected =
-        usableDocs.length > 0 && selectedFileIds.length === usableDocs.length
-      const fileSelection =
-        usableDocs.length === 0 || allSelected ? null : selectedFileIds
-
-      const res = await api.askAi(conv.id, text, 'chat', fileSelection)
+      // 4) DUAL-MODE CHAT:
+      //    - activeSelectedIds.length > 0 -> Strict Selected-Files RAG (file_ids: [...])
+      //    - activeSelectedIds.length === 0 -> Pure Conversational Chat (file_ids: [])
+      const usableIdSet = new Set(usableDocs.map((d) => d.id))
+      const activeSelectedIds = selectedFileIds.filter((id) => usableIdSet.has(id))
+      const res = await api.askAi(conv.id, text, 'chat', activeSelectedIds)
       setMessages((m) =>
         m
           .map((x) =>
@@ -765,8 +751,45 @@ export default function App() {
   const active = notebooks.find((n) => n.id === activeId) || null
   const accept = types ? types.extensions.map((e) => `.${e}`).join(',') : '.pdf,.docx,.txt,.xlsx,.csv'
 
+  const topBanner = chatError
+    ? { type: 'error', text: chatError, clear: () => setChatError('') }
+    : docsError
+      ? { type: 'error', text: docsError, clear: () => setDocsError('') }
+      : notice
+        ? { type: notice.type, text: notice.text, clear: () => setNotice(null) }
+        : null
+
   return (
-    <div className="h-screen w-screen flex bg-[#09090B] text-[#F4F4F5] overflow-hidden">
+    <div className="relative h-screen w-screen flex bg-[#09090B] text-[#F4F4F5] overflow-hidden">
+      {/* Global Top-of-Screen Banner for Errors & Notices */}
+      {topBanner && (
+        <div
+          role="alert"
+          onClick={topBanner.clear}
+          className={`fixed top-3 left-1/2 -translate-x-1/2 z-50 flex max-w-2xl items-center gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-2xl shadow-black/80 backdrop-blur-md cursor-pointer ${
+            topBanner.type === 'error'
+              ? 'border-red-500/60 bg-red-950/90 text-red-100'
+              : 'border-[#3B82F6]/60 bg-[#14171F]/95 text-white'
+          }`}
+        >
+          <span className="shrink-0 font-bold">
+            {topBanner.type === 'error' ? '✕' : '✓'}
+          </span>
+          <span className="break-words leading-snug">{topBanner.text}</span>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={(e) => {
+              e.stopPropagation()
+              topBanner.clear()
+            }}
+            className="ml-1 shrink-0 rounded px-1.5 py-0.5 text-current/70 hover:text-white cursor-pointer"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {/* Constant Left Sidebar: Notebooks + Chats */}
       <Sidebar
         health={health}
@@ -790,28 +813,12 @@ export default function App() {
       />
 
       {/* Separated Center Chat Workspace (independent vertical scroll inside ChatWindow) */}
-      <main className="flex-1 min-w-0 min-h-0 h-full flex flex-col overflow-hidden bg-[#09090B] p-3 gap-2">
-        {notice && (
-          <div
-            role="status"
-            onClick={() => setNotice(null)}
-            className={`shrink-0 rounded-xl border px-3.5 py-2 text-xs font-medium cursor-pointer ${
-              notice.type === 'error'
-                ? 'border-red-500/50 bg-red-950/70 text-red-100'
-                : 'border-[#3B82F6]/50 bg-[#14171F] text-white'
-            }`}
-          >
-            {notice.type === 'error' ? '✕ ' : '✓ '}
-            {notice.text}
-          </div>
-        )}
-
+      <main className="flex-1 min-w-0 min-h-0 h-full flex flex-col overflow-hidden bg-[#09090B] p-3">
         <ChatWindow
           notebook={active}
           conversation={activeConv}
           messages={messages}
           loading={msgLoading}
-          error={chatError}
           sending={sending}
           onSend={send}
           onRefresh={reloadMessages}

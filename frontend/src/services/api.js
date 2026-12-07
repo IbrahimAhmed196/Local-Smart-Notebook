@@ -207,16 +207,14 @@ export const listMessages = (id) => request(`/conversations/${id}/messages?limit
 export const sendMessage = (id, content, feature = 'chat') =>
   request(`/conversations/${id}/messages`, { method: 'POST', json: { content, feature } })
 
-// Multi-file or single-file RAG chat question:
-//   fileSelection: Array of IDs -> sends file_ids: [...]
-//   fileSelection: single ID    -> sends file_id: "..."
-//   fileSelection: null / 'all' -> searches all files in the notebook
+// Dual-mode chat question:
+//   fileSelection: non-empty Array -> sends file_ids: [...] (Strict Selected-Files RAG)
+//   fileSelection: empty Array []  -> sends file_ids: []    (Pure Conversational Chat)
+//   fileSelection: single ID       -> sends file_id: "..."
 export const askAi = (id, content, feature = null, fileSelection = null) => {
   const payload = { content, feature }
   if (Array.isArray(fileSelection)) {
-    if (fileSelection.length > 0) {
-      payload.file_ids = fileSelection.map((fid) => String(fid))
-    }
+    payload.file_ids = fileSelection.map((fid) => String(fid))
   } else if (fileSelection != null && fileSelection !== 'all') {
     payload.file_id = String(fileSelection)
   }
