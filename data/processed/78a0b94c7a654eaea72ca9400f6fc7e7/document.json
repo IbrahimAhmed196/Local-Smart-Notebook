@@ -1,11 +1,11 @@
 {
   "schema_name": "DoclingDocument",
   "version": "1.12.0",
-  "name": "9242aa9c199d4f73ad3d2235969f43dd",
+  "name": "78a0b94c7a654eaea72ca9400f6fc7e7",
   "origin": {
     "mimetype": "application/pdf",
     "binary_hash": 5386536504665174879,
-    "filename": "9242aa9c199d4f73ad3d2235969f43dd.pdf"
+    "filename": "78a0b94c7a654eaea72ca9400f6fc7e7.pdf"
   },
   "furniture": {
     "self_ref": "#/furniture",

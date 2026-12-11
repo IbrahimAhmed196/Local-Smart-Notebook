@@ -2,16 +2,50 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as api from '../services/api.js'
 import { btnPrimary, displayFileName } from '../ui.js'
 
-// Default mode is 'chat' (when no tool pill is toggled on).
-// Clicking an active tool pill toggles it off and returns to default Chat mode.
+// Default mode is 'chat' (when no Studio tool pill is toggled on).
+// Clicking an active Studio pill toggles it off and returns to default Chat mode.
 const MODES = [
-  { id: 'infographic', label: 'Infographic', icon: '🎨' },
-  { id: 'presentation', label: 'Presentation', icon: '📊' },
-  { id: 'analysis', label: 'Data Analysis', icon: '📈' },
+  { id: 'infographic', label: 'Infographic' },
+  { id: 'presentation', label: 'Presentation' },
+  { id: 'analysis', label: 'Data Analysis' },
 ]
 
 const DOC_TYPES = new Set(['pdf', 'docx', 'txt'])
 const SHEET_TYPES = new Set(['xlsx', 'xlsm', 'xls', 'csv'])
+
+function ModeIcon({ id }) {
+  if (id === 'infographic') {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-3.5 w-3.5">
+        <rect x="2.5" y="3" width="13" height="12" rx="2" />
+        <circle cx="6.75" cy="7" r="1.2" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="m4 12.75 3.25-3 2.5 2.25 2.25-2 2 2.75" />
+      </svg>
+    )
+  }
+  if (id === 'presentation') {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-3.5 w-3.5">
+        <rect x="2.5" y="3" width="13" height="9" rx="1.75" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12v3M6.25 15h5.5M6 8.5V7.25M9 8.5V6M12 8.5V6.75" />
+      </svg>
+    )
+  }
+  return (
+    <svg aria-hidden="true" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-3.5 w-3.5">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M3 14.25h12M4.75 11.75l2.75-3 2.25 2 3.5-4.5" />
+    </svg>
+  )
+}
+
+function ChipDocIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-3.5 w-3.5 shrink-0 text-[#60A5FA]">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M4.75 2.25h4.5L12.5 5.5v8a1.25 1.25 0 0 1-1.25 1.25h-6.5A1.25 1.25 0 0 1 3.5 13.5v-10a1.25 1.25 0 0 1 1.25-1.25Z" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9 2.25V5.5h3.5" />
+    </svg>
+  )
+}
 
 export default function ChatInput({
   disabled,
@@ -67,7 +101,7 @@ export default function ChatInput({
     [allDocs]
   )
 
-  // Keep 'all' (all notebook documents) valid or reset if a chosen single doc was deleted
+  // Keep 'all' valid or reset if a chosen single doc was deleted
   useEffect(() => {
     setTargetDocId((cur) => {
       if (cur === 'all') return 'all'
@@ -140,18 +174,18 @@ export default function ChatInput({
   const placeholder = useMemo(() => {
     if (disabled) return 'Select or create a notebook first…'
     if (mode === 'infographic') {
-      return 'Describe the topic or instructions for your infographic...'
+      return 'Describe the topic or visual focus for your infographic…'
     }
     if (mode === 'presentation') {
-      return 'Describe the topic or instructions for your presentation...'
+      return 'Describe the topic or outline for your slide presentation…'
     }
     if (mode === 'analysis') {
-      return 'Ask for insights, summaries, or charts from this spreadsheet...'
+      return 'Ask for insights, summary tables, or charts from this spreadsheet…'
     }
     if (selectedIndexedDocs.length === 0) {
-      return 'Ask anything (Pure Chat mode — no files selected)...'
+      return 'Ask anything (Pure Chat mode — no files selected)…'
     }
-    return 'Ask a question strictly across your selected sources...'
+    return 'Ask a question across your selected chat files…'
   }, [disabled, mode, selectedIndexedDocs.length])
 
   const submit = async (e) => {
@@ -179,9 +213,9 @@ export default function ChatInput({
   return (
     <form
       onSubmit={submit}
-      className="rounded-2xl border border-[#1F2430] bg-[#14171F] p-3 shadow-xl shadow-black/50 space-y-2.5"
+      className="rounded-2xl border border-[#263449] bg-[#111827] p-3 shadow-xl shadow-black/40 space-y-2.5 transition-colors duration-150 focus-within:border-[#3B82F6]/65"
     >
-      {/* Top Row: Optional Tool Mode Pills (Chat is the default when none is active) + Upload Status */}
+      {/* Section A: Studio Mode Selection Pills + Upload Status */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Studio tools">
           {MODES.map((m) => {
@@ -194,15 +228,18 @@ export default function ChatInput({
                 disabled={blocked}
                 title={active ? `Exit ${m.label} and return to Chat` : `Switch to ${m.label}`}
                 onClick={() => setMode((cur) => (cur === m.id ? 'chat' : m.id))}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition cursor-pointer disabled:opacity-40 ${active
-                  ? 'border-[#3B82F6] bg-[#2563EB] text-white shadow-sm'
-                  : 'border-[#262B38] bg-[#161922] text-[#9CA3AF] hover:border-[#3B82F6]/50 hover:text-white'
-                  }`}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition duration-150 cursor-pointer disabled:opacity-40 ${
+                  active
+                    ? 'border-violet-400/60 bg-violet-500/20 text-violet-100 shadow-xs'
+                    : 'border-[#263449] bg-[#1B2432]/80 text-[#94A3B8] hover:border-[#3B82F6]/50 hover:bg-[#1B2432] hover:text-[#E2E8F0]'
+                }`}
               >
-                <span aria-hidden="true">{m.icon}</span>
+                <span className={active ? 'text-violet-300' : 'text-[#94A3B8]'}>
+                  <ModeIcon id={m.id} />
+                </span>
                 <span>{m.label}</span>
                 {active && (
-                  <span aria-hidden="true" className="ml-0.5 text-white/80 hover:text-white">
+                  <span aria-hidden="true" className="ml-0.5 text-violet-200/80 hover:text-white">
                     ×
                   </span>
                 )}
@@ -213,40 +250,43 @@ export default function ChatInput({
 
         {uploadStatus && (
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${uploadStatus.state === 'indexing'
-              ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-              : uploadStatus.state === 'error'
-                ? 'border-red-500/40 bg-red-500/15 text-red-300'
-                : 'border-[#3B82F6]/50 bg-[#2563EB]/20 text-[#60A5FA]'
-              }`}
-          >
-            <span>
-              {uploadStatus.state === 'indexing'
-                ? '⏳'
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+              uploadStatus.state === 'indexing'
+                ? 'border-amber-500/40 bg-amber-500/12 text-amber-300'
                 : uploadStatus.state === 'error'
-                  ? '✕'
-                  : '✅'}
-            </span>
-            <span className="max-w-[220px] truncate">{uploadStatus.text}</span>
+                  ? 'border-red-500/40 bg-red-500/12 text-red-300'
+                  : 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                uploadStatus.state === 'indexing'
+                  ? 'bg-amber-400 animate-pulse'
+                  : uploadStatus.state === 'error'
+                    ? 'bg-red-400'
+                    : 'bg-emerald-400'
+              }`}
+            />
+            <span className="max-w-[220px] sm:max-w-xs truncate">{uploadStatus.text}</span>
           </span>
         )}
       </div>
 
-      {/* Dynamic Context Bar per Mode */}
-      <div className="flex flex-wrap items-center gap-1.5 min-h-6 text-xs">
+      {/* Section B: Selected Sources & Mode Target Context */}
+      <div className="flex flex-wrap items-center gap-1.5 min-h-6 text-xs border-t border-[#263449]/60 pt-2">
         {mode === 'chat' && (
           <>
             {selectedIndexedDocs.length === 0 ? (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#262B38] bg-[#161922] px-2.5 py-1 text-xs font-medium text-[#F4F4F5]">
-                  <span>💬</span>
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-[#263449] bg-[#1B2432]/75 px-2.5 py-1 text-[11px] font-medium text-[#94A3B8]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#94A3B8]" />
                   <span>Pure Chat Mode (no files selected)</span>
                 </span>
                 {indexedDocs.length > 0 && (
                   <button
                     type="button"
                     onClick={selectAllIndexed}
-                    className="text-[11px] font-semibold text-[#60A5FA] hover:text-white underline cursor-pointer"
+                    className="text-[11px] font-medium text-[#3B82F6] hover:text-[#60A5FA] transition duration-150 cursor-pointer"
                   >
                     Select all ({indexedDocs.length}) files
                   </button>
@@ -255,21 +295,21 @@ export default function ChatInput({
                   <button
                     type="button"
                     onClick={() => setMode('analysis')}
-                    className="text-[11px] font-semibold text-[#60A5FA] hover:text-white underline cursor-pointer"
+                    className="text-[11px] font-medium text-violet-300 hover:text-violet-200 transition duration-150 cursor-pointer"
                   >
-                    Switch to 📈 Data Analysis →
+                    Switch to Data Analysis →
                   </button>
                 )}
               </div>
             ) : allIndexedSelected ? (
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#3B82F6]/50 bg-[#2563EB]/15 px-2.5 py-1 text-xs font-medium text-white">
-                <span>📚</span>
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#3B82F6]/45 bg-[#3B82F6]/12 px-2.5 py-1 text-xs font-medium text-[#E2E8F0]">
+                <ChipDocIcon />
                 <span>All Chat Sources ({indexedDocs.length})</span>
                 <button
                   type="button"
                   onClick={() => onChangeSelectedIds?.([])}
                   title="Clear selection to switch to Pure Chat Mode"
-                  className="ml-1 text-[#9CA3AF] hover:text-white cursor-pointer"
+                  className="ml-1 rounded px-0.5 text-[#94A3B8] hover:bg-[#263449] hover:text-white transition duration-150 cursor-pointer"
                 >
                   ×
                 </button>
@@ -279,15 +319,15 @@ export default function ChatInput({
                 {selectedIndexedDocs.map((d) => (
                   <span
                     key={d.id}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#3B82F6] bg-[#2563EB]/15 px-2 py-0.5 text-xs text-white"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[#3B82F6]/45 bg-[#3B82F6]/12 px-2 py-0.5 text-xs text-[#E2E8F0]"
                   >
-                    <span>📄</span>
-                    <span className="max-w-[160px] truncate">{displayFileName(d.filename)}</span>
+                    <ChipDocIcon />
+                    <span className="max-w-[160px] sm:max-w-[220px] truncate">{displayFileName(d.filename)}</span>
                     <button
                       type="button"
                       onClick={() => removeSelectedChip(d.id)}
                       aria-label={`Deselect ${d.filename}`}
-                      className="ml-0.5 text-[#9CA3AF] hover:text-white cursor-pointer"
+                      className="ml-0.5 rounded px-0.5 text-[#94A3B8] hover:bg-[#263449] hover:text-white transition duration-150 cursor-pointer"
                     >
                       ×
                     </button>
@@ -296,7 +336,7 @@ export default function ChatInput({
                 <button
                   type="button"
                   onClick={selectAllIndexed}
-                  className="ml-1 text-[11px] font-medium text-[#3B82F6] hover:text-white cursor-pointer"
+                  className="ml-1 text-[11px] font-medium text-[#3B82F6] hover:text-[#60A5FA] transition duration-150 cursor-pointer"
                 >
                   Select all ({indexedDocs.length})
                 </button>
@@ -307,7 +347,7 @@ export default function ChatInput({
 
         {(mode === 'infographic' || mode === 'presentation') && (
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[#9CA3AF]">Target document:</span>
+            <span className="text-[#94A3B8] font-medium">Target document:</span>
             {documentFiles.length > 0 ? (
               <select
                 value={targetDocId ?? 'all'}
@@ -316,14 +356,14 @@ export default function ChatInput({
                 }
                 disabled={blocked}
                 aria-label="Target document"
-                className="max-w-xs truncate rounded-lg border border-[#262B38] bg-[#09090B] px-2.5 py-1 text-xs text-white outline-none focus:border-[#3B82F6]"
+                className="max-w-xs sm:max-w-sm truncate rounded-lg border border-[#263449] bg-[#090D14] px-2.5 py-1 text-xs text-[#E2E8F0] outline-none transition duration-150 focus:border-[#3B82F6]"
               >
                 <option value="all">
-                  📚 All chat documents ({documentFiles.length})
+                  All chat documents ({documentFiles.length})
                 </option>
                 {documentFiles.map((d) => (
                   <option key={d.id} value={d.id}>
-                    📄 {displayFileName(d.filename)} ({d.file_type.toUpperCase()})
+                    {displayFileName(d.filename)} ({d.file_type.toUpperCase()})
                   </option>
                 ))}
               </select>
@@ -338,7 +378,7 @@ export default function ChatInput({
         {mode === 'analysis' && (
           <div className="w-full space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[#9CA3AF]">Target spreadsheet:</span>
+              <span className="text-[#94A3B8] font-medium">Target spreadsheet:</span>
               {spreadsheetFiles.length > 0 ? (
                 <>
                   <select
@@ -346,24 +386,24 @@ export default function ChatInput({
                     onChange={(e) => setTargetSheetId(e.target.value ? Number(e.target.value) : null)}
                     disabled={blocked}
                     aria-label="Target spreadsheet"
-                    className="max-w-xs truncate rounded-lg border border-[#262B38] bg-[#09090B] px-2.5 py-1 text-xs text-white outline-none focus:border-[#3B82F6]"
+                    className="max-w-xs sm:max-w-sm truncate rounded-lg border border-[#263449] bg-[#090D14] px-2.5 py-1 text-xs text-[#E2E8F0] outline-none transition duration-150 focus:border-[#3B82F6]"
                   >
                     {spreadsheetFiles.map((d) => (
                       <option key={d.id} value={d.id}>
-                        📊 {displayFileName(d.filename)} ({d.file_type.toUpperCase()})
+                        {displayFileName(d.filename)} ({d.file_type.toUpperCase()})
                       </option>
                     ))}
                   </select>
 
                   {schemaInfo?.sheets?.length > 1 && (
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[#9CA3AF]">Sheet:</span>
+                      <span className="text-[#94A3B8]">Sheet:</span>
                       <select
                         value={selectedSheet || schemaInfo.active_sheet || ''}
                         onChange={(e) => setSelectedSheet(e.target.value)}
                         disabled={blocked}
                         aria-label="Excel worksheet"
-                        className="max-w-[160px] truncate rounded-lg border border-[#262B38] bg-[#09090B] px-2 py-1 text-xs text-white outline-none focus:border-[#3B82F6]"
+                        className="max-w-[160px] truncate rounded-lg border border-[#263449] bg-[#090D14] px-2 py-1 text-xs text-[#E2E8F0] outline-none transition duration-150 focus:border-[#3B82F6]"
                       >
                         {schemaInfo.sheets.map((s) => (
                           <option key={s} value={s}>
@@ -375,19 +415,20 @@ export default function ChatInput({
                   )}
 
                   {schemaLoading ? (
-                    <span className="text-[11px] text-[#9CA3AF]">Reading schema…</span>
+                    <span className="text-[11px] text-[#94A3B8]">Reading schema…</span>
                   ) : schemaInfo ? (
                     <>
-                      <span className="rounded-md border border-[#262B38] bg-[#09090B] px-2 py-0.5 text-[11px] text-[#9CA3AF]">
+                      <span className="rounded-md border border-[#263449] bg-[#090D14] px-2 py-0.5 text-[11px] text-[#94A3B8]">
                         {schemaInfo.rows.toLocaleString()} rows × {schemaInfo.columns.length} cols
                       </span>
                       <button
                         type="button"
                         onClick={() => setShowSchema((v) => !v)}
-                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${showSchema
-                          ? 'border-[#3B82F6] bg-[#2563EB]/20 text-white'
-                          : 'border-[#262B38] bg-[#09090B] text-[#60A5FA] hover:border-[#3B82F6] hover:text-white'
-                          }`}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition duration-150 cursor-pointer ${
+                          showSchema
+                            ? 'border-[#3B82F6] bg-[#3B82F6]/20 text-white'
+                            : 'border-[#263449] bg-[#090D14] text-[#60A5FA] hover:border-[#3B82F6] hover:text-white'
+                        }`}
                       >
                         {showSchema ? 'Hide Schema' : 'Preview Schema'}
                       </button>
@@ -402,7 +443,7 @@ export default function ChatInput({
             </div>
 
             {showSchema && schemaInfo?.schema && (
-              <pre className="custom-scroll max-h-40 overflow-auto rounded-xl border border-[#262B38] bg-[#09090B] p-2.5 font-mono text-[11px] leading-relaxed text-[#F4F4F5]">
+              <pre className="custom-scroll max-h-40 overflow-auto rounded-xl border border-[#263449] bg-[#090D14] p-2.5 font-mono text-[11px] leading-relaxed text-[#E2E8F0]">
                 {schemaInfo.schema}
               </pre>
             )}
@@ -410,7 +451,7 @@ export default function ChatInput({
         )}
       </div>
 
-      {/* Bottom Row: + Upload Button + Textarea + Send CTA */}
+      {/* Section C: Attach Button + Auto-Resizing Message Input + Send Button */}
       <div className="flex items-end gap-2">
         {onUpload && (
           <>
@@ -432,13 +473,22 @@ export default function ChatInput({
               onClick={() => fileRef.current?.click()}
               disabled={disabled || uploading}
               aria-label="Upload source files"
-              title="Upload source (.pdf, .docx, .txt, .xlsx, .csv)"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#262B38] bg-[#09090B] text-xl font-semibold leading-none text-white transition hover:border-[#3B82F6] hover:bg-[#2563EB] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+              title="Attach files (.pdf, .docx, .txt, .xlsx, .csv)"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#263449] bg-[#1B2432] text-[#E2E8F0] transition duration-150 hover:border-[#3B82F6] hover:bg-[#263449] hover:text-white disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
             >
               {uploading ? (
-                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#3B82F6] border-t-transparent" />
               ) : (
-                '+'
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  className="h-4.5 w-4.5"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M10 4.25v11.5M4.25 10h11.5" />
+                </svg>
               )}
             </button>
           </>
@@ -452,7 +502,7 @@ export default function ChatInput({
           onChange={(e) => {
             setText(e.target.value)
             e.target.style.height = 'auto'
-            e.target.style.height = `${Math.min(e.target.scrollHeight, 144)}px`
+            e.target.style.height = `${Math.min(e.target.scrollHeight, 152)}px`
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -460,19 +510,33 @@ export default function ChatInput({
               e.currentTarget.form?.requestSubmit()
             }
           }}
-          className="custom-scroll min-w-0 flex-1 max-h-36 resize-none overflow-y-auto rounded-xl border border-[#262B38] bg-[#09090B] px-3.5 py-2.5 text-sm text-white outline-none placeholder:text-[#9CA3AF] focus:border-[#3B82F6] focus:ring-2 focus:ring-[#3B82F6]/30 disabled:cursor-not-allowed disabled:opacity-50"
+          className="custom-scroll min-w-0 flex-1 max-h-38 resize-none overflow-y-auto rounded-xl border border-[#263449] bg-[#090D14] px-3.5 py-2.5 text-sm text-[#E2E8F0] outline-none placeholder:text-[#94A3B8]/80 transition duration-150 focus:border-[#3B82F6] focus:ring-2 focus:ring-[#3B82F6]/20 disabled:cursor-not-allowed disabled:opacity-50"
         />
 
         <button
           type="submit"
           disabled={blocked || !text.trim() || (mode === 'analysis' && !targetSheetId)}
-          className={`${btnPrimary} shrink-0 rounded-xl px-4 py-2.5`}
+          className={`${btnPrimary} h-10 shrink-0 rounded-xl px-4`}
         >
-          {sending
-            ? mode === 'chat'
-              ? 'Sending…'
-              : 'Generating…'
-            : 'Send'}
+          <span>
+            {sending
+              ? mode === 'chat'
+                ? 'Sending…'
+                : 'Generating…'
+              : 'Send'}
+          </span>
+          {!sending && (
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 18 18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              className="h-3.5 w-3.5"
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3.25 9h11.5M10.25 4.5 14.75 9l-4.5 4.5" />
+            </svg>
+          )}
         </button>
       </div>
     </form>

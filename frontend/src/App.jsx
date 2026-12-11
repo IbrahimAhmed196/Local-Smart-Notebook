@@ -15,9 +15,46 @@ const isSpreadsheetDoc = (d) =>
 const isRagUsableDoc = (d) =>
   !isSpreadsheetDoc(d) && (d?.status === 'COMPLETED' || d?.status === 'UPLOADED')
 
-function extractAnalysisFilename(content) {
-  const m = /^Analysis of \*\*(.+?)\*\*/.exec(String(content || ''))
-  return m ? m[1] : null
+function extractAnalysisMeta(content) {
+  const text = String(content || '')
+  const m = /^Analysis of \*\*(.+?)\*\*(?:\s*·\s*Sheet \*\*(.+?)\*\*)?/.exec(text)
+  if (!m) return { filename: null, sheet: null }
+  return { filename: m[1] || null, sheet: m[2] || null }
+}
+
+function cleanSingleLine(value) {
+  return String(value || '').replace(/\s+/g, ' ').trim()
+}
+
+function isGenericOutputTitle(title, kind) {
+  const t = cleanSingleLine(title)
+  if (!t) return true
+  if (/^(untitled|output)$/i.test(t)) return true
+  if (kind === 'infographic' && /^infographic(?:\s*#\d+)?$/i.test(t)) return true
+  if (kind === 'presentation' && /^presentation(?:\s*#\d+)?$/i.test(t)) return true
+  if (kind === 'analysis' && /^(data\s+)?analysis(?:\s*#\d+)?$/i.test(t)) return true
+  return false
+}
+
+function formatFallbackTitleStamp(ts, fallbackId) {
+  if (ts) {
+    const d = new Date(ts)
+    if (!Number.isNaN(d.getTime())) {
+      const datePart = d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+      const timePart = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      return `${datePart}, ${timePart}`
+    }
+  }
+  return fallbackId != null ? `#${fallbackId}` : 'Output'
+}
+
+function sanitizeDownloadBase(name, fallback) {
+  const cleaned = cleanSingleLine(displayFileName(name))
+    .replace(/[^a-zA-Z0-9._ -]+/g, '')
+    .trim()
+    .replace(/\s+/g, '-')
+    .slice(0, 60)
+  return cleaned || fallback
 }
 
 export default function App() {
@@ -57,6 +94,23 @@ export default function App() {
   const [uploading, setUploading] = useState(false)
   const [uploadingName, setUploadingName] = useState('')
   const [uploadStatus, setUploadStatus] = useState(null)
+
+  // Frontend-only workspace layout state (collapsible Right Sidebar + responsive drawers)
+  const [rightSidebarOpen, setRightSidebarOpen] = useState(true)
+  const [mobileLeftOpen, setMobileLeftOpen] = useState(false)
+  const [mobileRightOpen, setMobileRightOpen] = useState(false)
+
+  useEffect(() => {
+    if (!mobileLeftOpen && !mobileRightOpen) return
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setMobileLeftOpen(false)
+        setMobileRightOpen(false)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [mobileLeftOpen, mobileRightOpen])
 
   const notify = useCallback((type, text) => {
     setNotice({ type, text })
@@ -283,56 +337,166 @@ export default function App() {
     setChatError('')
   }
 
-  // Studio Outputs aggregated from DB-saved infographics, DB presentations, and chat analysis
+  // Studio Outputs aggregated from DB-saved infographics, DB presentations, and chat analysis.
+  // Uses only real existing fields (generated titles, user prompts/topics, source filenames, timestamps, formats, and image URLs).
   const studioItems = useMemo(() => {
     const items = []
-    for (const info of infographics) {
-      items.push({
-        key: `info-db-${info.id}`,
-        kind: 'infographic',
-        title: info.title || `Infographic #${info.id}`,
-        subtitle: info.source_filename
-          ? `Source: ${displayFileName(info.source_filename)}`
-          : info.created_at
-            ? new Date(info.created_at).toLocaleString()
-            : 'Saved in database',
-        imageUrl: info.image_url,
-      })
-    }
-    for (const p of presentations) {
-      items.push({
-        key: `pres-${p.id}`,
-        kind: 'presentation',
-        title: p.title || `Presentation #${p.id}`,
-        subtitle: p.status === 'COMPLETED' ? 'Slides ready (.pptx)' : `Status: ${p.status}`,
-        status: p.status,
-        presentation: p,
-      })
-    }
-    for (const m of [...messages].reverse()) {
-      if (m.sender === 'user') continue
-      if (m.feature === 'analysis') {
-        const srcName = m.source_filename || extractAnalysisFilename(m.content)
-        const chartUrl = m.image_url || m.imageUrl || null
-        items.push({
-          key: `msg-ana-${m.id}`,
-          kind: 'analysis',
-          title: srcName ? `Analysis · ${displayFileName(srcName)}` : `Data Analysis #${m.id}`,
-          subtitle: chartUrl
-            ? `Chart + report · ${new Date(m.timestamp).toLocaleTimeString()}`
-            : new Date(m.timestamp).toLocaleTimeString(),
-          messageId: m.id,
-          imageUrl: chartUrl,
-        })
+    const docById = new Map((docs || []).map((d) => [Number(d.id), d]))
+
+    // Map presentation IDs to in-chat messages when created/present in this conversation
+    const presMsgById = new Map()
+    for (const m of messages) {
+      if (m.sender !== 'user' && m.presentation?.id != null) {
+        presMsgById.set(Number(m.presentation.id), m)
       }
     }
+
+    for (const info of infographics) {
+      const rawFile = info.source_filename || null
+      const sourceName = rawFile ? displayFileName(rawFile) : null
+      const genTitle = !isGenericOutputTitle(info.title, 'infographic')
+        ? cleanSingleLine(info.title)
+        : ''
+      const promptTitle = cleanSingleLine(info.prompt)
+      const resolvedTitle =
+        genTitle ||
+        promptTitle ||
+        sourceName ||
+        `Infographic · ${formatFallbackTitleStamp(info.created_at, info.id)}`
+
+      const isHtml = String(info.mime_type || '').toLowerCase().includes('html')
+      const format = isHtml ? 'HTML' : 'PNG'
+
+      items.push({
+        key: `info-db-${info.id}`,
+        id: info.id,
+        kind: 'infographic',
+        kindLabel: 'Infographic',
+        title: resolvedTitle,
+        sourceName,
+        rawFilename: rawFile,
+        format,
+        timestamp: info.created_at || null,
+        imageUrl: info.image_url || null,
+        downloadName: `${sanitizeDownloadBase(genTitle || sourceName, `infographic-${info.id}`)}.${format.toLowerCase()}`,
+        searchExtra: [info.title, info.prompt, rawFile].filter(Boolean).join(' '),
+      })
+    }
+
+    for (const p of presentations) {
+      const linkedMsg = presMsgById.get(Number(p.id)) || null
+      const optDocIds = Array.isArray(p.options?.document_ids)
+        ? p.options.document_ids.map(Number)
+        : []
+      const matchedDocs = optDocIds.map((id) => docById.get(id)).filter(Boolean)
+
+      let rawFile = linkedMsg?.source_filename || null
+      let sourceName = rawFile ? displayFileName(rawFile) : null
+      if (!sourceName && matchedDocs.length > 0) {
+        rawFile = matchedDocs.map((d) => d.filename).join(', ')
+        sourceName =
+          matchedDocs.length === 1
+            ? displayFileName(matchedDocs[0].filename)
+            : `${displayFileName(matchedDocs[0].filename)} +${matchedDocs.length - 1}`
+      }
+
+      const genTitle = !isGenericOutputTitle(p.title, 'presentation')
+        ? cleanSingleLine(p.title)
+        : ''
+      const topicTitle = cleanSingleLine(p.options?.topic)
+      const ts = p.created_at || p.updated_at || null
+      const resolvedTitle =
+        genTitle ||
+        topicTitle ||
+        sourceName ||
+        `Presentation · ${formatFallbackTitleStamp(ts, p.id)}`
+
+      items.push({
+        key: `pres-${p.id}`,
+        id: p.id,
+        kind: 'presentation',
+        kindLabel: 'Presentation',
+        title: resolvedTitle,
+        sourceName,
+        rawFilename: rawFile,
+        format: 'PPTX',
+        timestamp: ts,
+        status: p.status,
+        presentation: p,
+        messageId: linkedMsg?.id ?? null,
+        searchExtra: [p.title, p.options?.topic, rawFile, p.status].filter(Boolean).join(' '),
+      })
+    }
+
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]
+      if (m.sender === 'user' || m.feature !== 'analysis') continue
+
+      // Find the paired user question that produced this analysis message
+      let pairedPrompt = ''
+      for (let j = i - 1; j >= 0; j--) {
+        const prev = messages[j]
+        if (prev.sender !== 'user' && prev.feature === 'analysis') break
+        if (prev.sender === 'user' && (prev.feature === 'analysis' || j === i - 1)) {
+          pairedPrompt = cleanSingleLine(prev.content)
+          break
+        }
+      }
+
+      const parsed = extractAnalysisMeta(m.content)
+      const rawFile = m.source_filename || parsed.filename || null
+      const cleanBaseSource = rawFile ? displayFileName(rawFile) : null
+      const sourceName =
+        cleanBaseSource && parsed.sheet && !cleanBaseSource.includes(parsed.sheet)
+          ? `${cleanBaseSource} · ${parsed.sheet}`
+          : cleanBaseSource
+
+      const explicitTitle = !isGenericOutputTitle(m.title, 'analysis')
+        ? cleanSingleLine(m.title)
+        : ''
+      const resolvedTitle =
+        explicitTitle ||
+        pairedPrompt ||
+        sourceName ||
+        `Data Analysis · ${formatFallbackTitleStamp(m.timestamp, m.id)}`
+
+      const chartUrl = m.image_url || m.imageUrl || null
+      const format = chartUrl ? 'PNG' : 'Report'
+
+      items.push({
+        key: `msg-ana-${m.id}`,
+        id: m.id,
+        kind: 'analysis',
+        kindLabel: 'Analysis',
+        title: resolvedTitle,
+        sourceName,
+        rawFilename: rawFile,
+        format,
+        timestamp: m.timestamp || null,
+        messageId: m.id,
+        imageUrl: chartUrl,
+        downloadName: `${sanitizeDownloadBase(sourceName || resolvedTitle, `analysis-${m.id}`)}-chart.png`,
+        searchExtra: [pairedPrompt, rawFile, parsed.sheet, chartUrl ? 'chart png' : 'report table']
+          .filter(Boolean)
+          .join(' '),
+      })
+    }
+
     return items
-  }, [infographics, presentations, messages])
+  }, [infographics, presentations, messages, docs])
 
   const jumpToMessage = (messageId) => {
-    document
-      .getElementById(`chat-msg-${messageId}`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    const el = document.getElementById(`chat-msg-${messageId}`)
+    if (!el) return
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    const card = el.firstElementChild || el
+    card.animate?.(
+      [
+        { boxShadow: '0 0 0 2px rgba(139, 92, 246, 0.75)' },
+        { boxShadow: '0 0 0 0px rgba(139, 92, 246, 0)' },
+      ],
+      { duration: 1500, easing: 'ease-out' }
+    )
   }
 
   // Poll a presentation job until it finishes
@@ -766,18 +930,23 @@ export default function App() {
         : null
 
   return (
-    <div className="relative h-screen w-screen flex bg-[#09090B] text-[#F4F4F5] overflow-hidden">
+    <div className="relative h-screen w-screen flex bg-[#090D14] text-[#E2E8F0] overflow-hidden">
       {/* Global Top-of-Screen Banner for Errors & Notices */}
       {topBanner && (
         <div
           role="alert"
           onClick={topBanner.clear}
-          className={`fixed top-3 left-1/2 -translate-x-1/2 z-50 flex max-w-2xl items-center gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-2xl shadow-black/80 backdrop-blur-md cursor-pointer ${topBanner.type === 'error'
-              ? 'border-red-500/60 bg-red-950/90 text-red-100'
-              : 'border-[#3B82F6]/60 bg-[#14171F]/95 text-white'
-            }`}
+          className={`fixed top-3 left-1/2 -translate-x-1/2 z-50 flex max-w-2xl items-center gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-2xl shadow-black/80 backdrop-blur-md cursor-pointer ${
+            topBanner.type === 'error'
+              ? 'border-red-500/50 bg-red-950/90 text-red-100'
+              : 'border-[#3B82F6]/50 bg-[#1B2432]/95 text-[#E2E8F0]'
+          }`}
         >
-          <span className="shrink-0 font-bold">
+          <span
+            className={`shrink-0 font-bold ${
+              topBanner.type === 'error' ? 'text-red-400' : 'text-emerald-400'
+            }`}
+          >
             {topBanner.type === 'error' ? '✕' : '✓'}
           </span>
           <span className="break-words leading-snug">{topBanner.text}</span>
@@ -788,14 +957,30 @@ export default function App() {
               e.stopPropagation()
               topBanner.clear()
             }}
-            className="ml-1 shrink-0 rounded px-1.5 py-0.5 text-current/70 hover:text-white cursor-pointer"
+            className="ml-1 shrink-0 rounded px-1.5 py-0.5 text-[#94A3B8] hover:text-white cursor-pointer"
           >
             ×
           </button>
         </div>
       )}
 
-      {/* Constant Left Sidebar: Notebooks + Chats */}
+      {/* Responsive Backdrops for Mobile/Tablet Drawers */}
+      {mobileLeftOpen && (
+        <div
+          aria-hidden="true"
+          onClick={() => setMobileLeftOpen(false)}
+          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-xs md:hidden"
+        />
+      )}
+      {mobileRightOpen && (
+        <div
+          aria-hidden="true"
+          onClick={() => setMobileRightOpen(false)}
+          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-xs lg:hidden"
+        />
+      )}
+
+      {/* Left Sidebar: Notebooks + Chats */}
       <Sidebar
         health={health}
         onCheckHealth={checkHealth}
@@ -815,10 +1000,12 @@ export default function App() {
         onRenameConv={renameConv}
         onDeleteConv={deleteConv}
         onLogout={logout}
+        mobileOpen={mobileLeftOpen}
+        onCloseMobile={() => setMobileLeftOpen(false)}
       />
 
-      {/* Separated Center Chat Workspace (independent vertical scroll inside ChatWindow) */}
-      <main className="flex-1 min-w-0 min-h-0 h-full flex flex-col overflow-hidden bg-[#09090B] p-3">
+      {/* Center Chat Workspace (expands smoothly when Right Sidebar is collapsed) */}
+      <main className="flex-1 min-w-0 min-h-0 h-full flex flex-col overflow-hidden bg-[#090D14] p-2.5 sm:p-3 transition-all duration-200">
         <ChatWindow
           notebook={active}
           conversation={activeConv}
@@ -835,10 +1022,21 @@ export default function App() {
           selectedFileIds={selectedFileIds}
           onChangeSelectedIds={setSelectedFileIds}
           onDownloadPresentation={handleDownloadPresentation}
+          rightSidebarOpen={rightSidebarOpen}
+          mobileRightOpen={mobileRightOpen}
+          onToggleRightSidebar={() => setRightSidebarOpen((v) => !v)}
+          onOpenMobileLeft={() => {
+            setMobileRightOpen(false)
+            setMobileLeftOpen((v) => !v)
+          }}
+          onOpenMobileRight={() => {
+            setMobileLeftOpen(false)
+            setMobileRightOpen((v) => !v)
+          }}
         />
       </main>
 
-      {/* Constant Right Sidebar: Chat Sources & Studio */}
+      {/* Collapsible Right Sidebar: Chat Files & Studio */}
       <SourcesSidebar
         notebook={active}
         conversation={activeConv}
@@ -858,6 +1056,10 @@ export default function App() {
         studioItems={studioItems}
         onDownloadPresentation={handleDownloadPresentation}
         onJumpToMessage={jumpToMessage}
+        desktopOpen={rightSidebarOpen}
+        onToggleDesktop={() => setRightSidebarOpen((v) => !v)}
+        mobileOpen={mobileRightOpen}
+        onCloseMobile={() => setMobileRightOpen(false)}
       />
     </div>
   )
