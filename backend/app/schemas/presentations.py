@@ -33,6 +33,10 @@ class PresentationCreate(BaseModel):
     direction: Direction = "auto"  # auto: Arabic/Hebrew decks are mirrored
     include_sources_slide: bool = True
     document_ids: list[int] | None = Field(default=None, min_length=1, max_length=MAX_DOCUMENT_IDS)
+    conversation_id: int | None = Field(
+        default=None,
+        description="Optional chat conversation ID to persist user and assistant presentation messages.",
+    )
 
     @field_validator("min_slides", "max_slides", "num_slides")
     @classmethod

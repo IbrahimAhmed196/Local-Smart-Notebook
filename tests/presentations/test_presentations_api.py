@@ -234,3 +234,68 @@ def test_options_match_create_validation_and_actual_capabilities(client, auth, n
     response = client.post(url, headers=auth, json={"topic": "Sales review", "num_slides": 7})
     assert response.status_code == 422
     assert response.json()["detail"][0]["loc"] == ["body", "num_slides"]
+
+
+def test_create_with_conversation_persists_assistant_presentation_message(
+    client, auth, notebook_id, fake_generator
+):
+    conv_res = client.post(
+        "/conversations",
+        headers=auth,
+        json={"notebook_id": notebook_id, "title": "Deck Chat"},
+    )
+    assert conv_res.status_code == 201, conv_res.text
+    conv_id = conv_res.json()["id"]
+
+    other_conv_res = client.post(
+        "/conversations",
+        headers=auth,
+        json={"notebook_id": notebook_id, "title": "Other Chat"},
+    )
+    other_conv_id = other_conv_res.json()["id"]
+
+    pres_res = client.post(
+        f"/notebooks/{notebook_id}/presentations",
+        headers=auth,
+        json={
+            "topic": "Quarterly executive review",
+            "num_slides": 6,
+            "theme": "modern",
+            "conversation_id": conv_id,
+        },
+    )
+    assert pres_res.status_code == 202, pres_res.text
+    pres = pres_res.json()
+    pres_id = pres["id"]
+    assert pres["status"] == PresentationStatus.COMPLETED
+
+    # Conversation messages must contain a user prompt + an assistant presentation artifact
+    hist_res = client.get(f"/conversations/{conv_id}", headers=auth)
+    assert hist_res.status_code == 200
+    msgs = hist_res.json()["messages"]
+    assert len(msgs) == 2
+    assert msgs[0]["sender"] == "user"
+    assert msgs[0]["feature"] == "presentation"
+    assert msgs[0]["content"] == "Quarterly executive review"
+
+    assert msgs[1]["sender"] == "assistant"
+    assert msgs[1]["feature"] == "presentation"
+    assert msgs[1]["artifact_type"] == "presentation"
+    assert msgs[1]["artifact_path"] == f"presentation:{pres_id}"
+    assert "ready" in msgs[1]["content"].lower()
+
+    # Optional conversation_id filter on list_presentations scopes per chat
+    scoped = client.get(
+        f"/notebooks/{notebook_id}/presentations?conversation_id={conv_id}",
+        headers=auth,
+    )
+    assert scoped.status_code == 200
+    assert [item["id"] for item in scoped.json()] == [pres_id]
+
+    empty_scoped = client.get(
+        f"/notebooks/{notebook_id}/presentations?conversation_id={other_conv_id}",
+        headers=auth,
+    )
+    assert empty_scoped.status_code == 200
+    assert empty_scoped.json() == []
+

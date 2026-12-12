@@ -297,20 +297,62 @@ export async function generateInfographicImage(fileOrText, { format = 'png', sca
 }
 
 // ---- Presentations ----
-export const listPresentations = (notebookId) =>
-  request(`/notebooks/${notebookId}/presentations`)
+export const getPresentationOptions = () => request('/presentations/options')
 
-export const createPresentation = (notebookId, { topic, documentIds = null }) =>
-  request(`/notebooks/${notebookId}/presentations`, {
+export const listPresentations = (notebookId, conversationId = null) => {
+  const q = conversationId != null ? `?conversation_id=${encodeURIComponent(conversationId)}` : ''
+  return request(`/notebooks/${notebookId}/presentations${q}`)
+}
+
+export const createPresentation = (
+  notebookId,
+  {
+    topic,
+    title = null,
+    numSlides = undefined,
+    theme = undefined,
+    audience = undefined,
+    style = undefined,
+    direction = undefined,
+    includeSourcesSlide = undefined,
+    documentIds = null,
+    conversationId = null,
+  }
+) => {
+  const json = { topic }
+  if (title) json.title = title
+  if (numSlides !== undefined) json.num_slides = numSlides
+  if (theme) json.theme = theme
+  if (audience) json.audience = audience
+  if (style) json.style = style
+  if (direction) json.direction = direction
+  if (includeSourcesSlide !== undefined) json.include_sources_slide = Boolean(includeSourcesSlide)
+  if (Array.isArray(documentIds) && documentIds.length > 0) {
+    json.document_ids = documentIds.map(Number)
+  }
+  if (conversationId != null) {
+    json.conversation_id = Number(conversationId)
+  }
+  return request(`/notebooks/${notebookId}/presentations`, {
     method: 'POST',
-    json: {
-      topic,
-      ...(documentIds && documentIds.length > 0 ? { document_ids: documentIds.map(Number) } : {}),
-    },
+    json,
   })
+}
 
 export const getPresentation = (presentationId) =>
   request(`/presentations/${presentationId}`)
+
+export const getPresentationDeck = (presentationId) =>
+  request(`/presentations/${presentationId}/deck`)
+
+export const updatePresentationDeck = (presentationId, deck) =>
+  request(`/presentations/${presentationId}/deck`, {
+    method: 'PUT',
+    json: deck,
+  })
+
+export const deletePresentation = (presentationId) =>
+  request(`/presentations/${presentationId}`, { method: 'DELETE' })
 
 export async function downloadPresentation(presentation) {
   const res = await request(`/presentations/${presentation.id}/download`, { raw: true })

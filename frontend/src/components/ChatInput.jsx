@@ -62,6 +62,9 @@ export default function ChatInput({
   const [text, setText] = useState('')
   const [mode, setMode] = useState('chat')
   const [targetDocId, setTargetDocId] = useState('all')
+  const [presOptions, setPresOptions] = useState(null)
+  const [presTheme, setPresTheme] = useState('modern')
+  const [presSlideCount, setPresSlideCount] = useState('auto')
   const [targetSheetId, setTargetSheetId] = useState(null)
   const [selectedSheet, setSelectedSheet] = useState('')
   const [schemaInfo, setSchemaInfo] = useState(null)
@@ -101,14 +104,57 @@ export default function ChatInput({
     [allDocs]
   )
 
+  // Presentation generator supports both text docs (.pdf, .docx, .txt) and data files (.csv, .xlsx)
+  const presentationFiles = useMemo(
+    () =>
+      allDocs
+        .filter((d) => {
+          const ext = (d.file_type || '').toLowerCase()
+          return DOC_TYPES.has(ext) || SHEET_TYPES.has(ext)
+        })
+        .sort((a, b) => b.id - a.id),
+    [allDocs]
+  )
+
+  // Fetch available presentation themes & slide limits once when Presentation mode is selected
+  useEffect(() => {
+    if (mode !== 'presentation' || presOptions) return
+    let cancelled = false
+    api
+      .getPresentationOptions()
+      .then((opts) => {
+        if (cancelled || !opts) return
+        setPresOptions(opts)
+        if (Array.isArray(opts.themes) && opts.themes.length > 0) {
+          setPresTheme((cur) => (opts.themes.includes(cur) ? cur : opts.themes[0]))
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [mode, presOptions])
+
+  const slideCountChoices = useMemo(() => {
+    const min = presOptions?.min_slides ?? 3
+    const max = presOptions?.max_slides ?? 15
+    const presets = [4, 6, 8, 10, 12, 15].filter((n) => n >= min && n <= max)
+    if (presOptions?.default_slides && !presets.includes(presOptions.default_slides)) {
+      presets.push(presOptions.default_slides)
+      presets.sort((a, b) => a - b)
+    }
+    return presets
+  }, [presOptions])
+
   // Keep 'all' valid or reset if a chosen single doc was deleted
   useEffect(() => {
+    const pool = mode === 'presentation' ? presentationFiles : documentFiles
     setTargetDocId((cur) => {
       if (cur === 'all') return 'all'
-      if (cur != null && documentFiles.some((d) => d.id === Number(cur))) return cur
+      if (cur != null && pool.some((d) => d.id === Number(cur))) return cur
       return 'all'
     })
-  }, [documentFiles])
+  }, [mode, documentFiles, presentationFiles])
 
   // Auto-select most recently uploaded spreadsheet for Data Analysis
   useEffect(() => {
@@ -206,6 +252,13 @@ export default function ChatInput({
       mode,
       singleFileId,
       sheet: mode === 'analysis' ? selectedSheet || null : null,
+      presentationOptions:
+        mode === 'presentation'
+          ? {
+              theme: presTheme || 'classic',
+              numSlides: presSlideCount === 'auto' ? 'auto' : Number(presSlideCount),
+            }
+          : null,
     })
     if (ok) setText('')
   }
@@ -345,7 +398,7 @@ export default function ChatInput({
           </>
         )}
 
-        {(mode === 'infographic' || mode === 'presentation') && (
+        {mode === 'infographic' && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[#94A3B8] font-medium">Target document:</span>
             {documentFiles.length > 0 ? (
@@ -370,6 +423,75 @@ export default function ChatInput({
             ) : (
               <span className="text-amber-300">
                 Upload a .pdf, .docx, or .txt file first (or enter full report text below).
+              </span>
+            )}
+          </div>
+        )}
+
+        {mode === 'presentation' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[#94A3B8] font-medium">Sources:</span>
+            {presentationFiles.length > 0 ? (
+              <>
+                <select
+                  value={targetDocId ?? 'all'}
+                  onChange={(e) =>
+                    setTargetDocId(e.target.value === 'all' ? 'all' : Number(e.target.value))
+                  }
+                  disabled={blocked}
+                  aria-label="Presentation sources"
+                  className="max-w-xs sm:max-w-sm truncate rounded-lg border border-[#263449] bg-[#090D14] px-2.5 py-1 text-xs text-[#E2E8F0] outline-none transition duration-150 focus:border-[#3B82F6]"
+                >
+                  <option value="all">
+                    All chat files ({presentationFiles.length})
+                  </option>
+                  {presentationFiles.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {displayFileName(d.filename)} ({d.file_type.toUpperCase()})
+                    </option>
+                  ))}
+                </select>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[#94A3B8]">Slides:</span>
+                  <select
+                    value={presSlideCount}
+                    onChange={(e) => setPresSlideCount(e.target.value)}
+                    disabled={blocked}
+                    aria-label="Number of slides"
+                    className="rounded-lg border border-[#263449] bg-[#090D14] px-2 py-1 text-xs text-[#E2E8F0] outline-none transition duration-150 focus:border-[#3B82F6]"
+                  >
+                    {presOptions?.supports_auto_slide_count !== false && (
+                      <option value="auto">Auto</option>
+                    )}
+                    {slideCountChoices.map((n) => (
+                      <option key={n} value={String(n)}>
+                        {n} slides
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[#94A3B8]">Theme:</span>
+                  <select
+                    value={presTheme}
+                    onChange={(e) => setPresTheme(e.target.value)}
+                    disabled={blocked}
+                    aria-label="Presentation theme"
+                    className="rounded-lg border border-[#263449] bg-[#090D14] px-2 py-1 text-xs capitalize text-[#E2E8F0] outline-none transition duration-150 focus:border-[#3B82F6]"
+                  >
+                    {(presOptions?.themes || ['modern', 'classic', 'warm']).map((t) => (
+                      <option key={t} value={t}>
+                        {t.charAt(0).toUpperCase() + t.slice(1)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            ) : (
+              <span className="text-amber-300">
+                Upload a document (.pdf, .docx, .txt) or spreadsheet (.csv, .xlsx) into this chat first.
               </span>
             )}
           </div>

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
@@ -55,8 +55,12 @@ def create_presentation(
     response_model=list[PresentationOut],
     summary="List the presentations of a notebook",
 )
-def list_presentations(notebook: Notebook = Depends(get_owned_notebook), db: Session = Depends(get_db)):
-    return service.list_presentations(db, notebook)
+def list_presentations(
+    conversation_id: int | None = Query(default=None),
+    notebook: Notebook = Depends(get_owned_notebook),
+    db: Session = Depends(get_db),
+):
+    return service.list_presentations(db, notebook, conversation_id=conversation_id)
 
 
 @router.get(

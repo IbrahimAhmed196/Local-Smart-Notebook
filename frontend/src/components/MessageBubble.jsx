@@ -9,6 +9,7 @@ import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import { getBaseUrl } from '../services/api.js'
 import { displayFileName } from '../ui.js'
+import PresentationCard from './PresentationCard.jsx'
 
 const CODE_SPLIT_RE = /(```[\s\S]*?```|`[^`\n]+`)/g
 const MATH_TOKEN_RE = /\\\[([\s\S]*?)\\\]|\\\(([\s\S]*?)\\\)/g
@@ -831,6 +832,16 @@ export default function MessageBubble({
 
   const isArtifact = !mine && Boolean(message.feature && ARTIFACT_META[message.feature])
   const artifactInfo = isArtifact ? ARTIFACT_META[message.feature] : null
+  const presentationId = useMemo(() => {
+    if (message.presentation?.id != null) return Number(message.presentation.id)
+    if (message.presentationId != null) return Number(message.presentationId)
+    const match = /^presentation:(\d+)$/i.exec(String(message.artifact_path || ''))
+    return match ? Number(match[1]) : null
+  }, [message.presentation?.id, message.presentationId, message.artifact_path])
+  const isPresentationCard =
+    !mine &&
+    message.feature === 'presentation' &&
+    Boolean(message.presentation || presentationId != null)
   const parsedAnalysisFile =
     message.feature === 'analysis'
       ? /^Analysis of \*\*(.+?)\*\*/.exec(String(message.content || ''))?.[1] || null
@@ -1004,6 +1015,14 @@ export default function MessageBubble({
                 <StudioFeatureIcon feature={message.feature} />
                 <span>{artifactInfo.label}</span>
               </span>
+              {isPresentationCard && message.presentation?.title && (
+                <span
+                  title={message.presentation.title}
+                  className="truncate font-semibold text-[#E2E8F0]"
+                >
+                  {message.presentation.title}
+                </span>
+              )}
               {sourceFilename && (
                 <span
                   title={sourceFilename}
@@ -1082,12 +1101,21 @@ export default function MessageBubble({
 
         {/* Assistant Response Body */}
         <div className="px-5 pt-4 pb-3">
-          <MarkdownContent
-            content={displayContent}
-            sourceByNum={sourceByNum}
-            onSelectSource={jumpToSource}
-            isAnalysis={message.feature === 'analysis'}
-          />
+          {isPresentationCard ? (
+            <PresentationCard
+              presentation={message.presentation || null}
+              presentationId={presentationId}
+              fallbackText={displayContent}
+              onDownloadPresentation={onDownloadPresentation}
+            />
+          ) : (
+            <MarkdownContent
+              content={displayContent}
+              sourceByNum={sourceByNum}
+              onSelectSource={jumpToSource}
+              isAnalysis={message.feature === 'analysis'}
+            />
+          )}
 
           {imageUrl && (
             <div className="mt-4">

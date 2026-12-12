@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.database import database
-from app.database.models import Presentation, PresentationStatus
+from app.database.models import Message, Presentation, PresentationStatus
 from app.presentations import generator as deck_generation
 from app.presentations.context.schemas import PresentationContext
 from app.presentations.rendering import render_deck
@@ -80,7 +80,28 @@ def _render(db, p, deck):
     return render_deck(p, deck)
 
 
+def _sync_chat_message(db: Session, p: Presentation, text: str) -> None:
+    msg_id = (p.options or {}).get("assistant_message_id")
+    if not msg_id:
+        return
+    try:
+        msg = db.get(Message, int(msg_id))
+        if msg is not None:
+            msg.content = text
+    except (TypeError, ValueError):
+        return
+
+
 def _finish(db, p, relative):
+    deck_data = p.deck if isinstance(p.deck, dict) else {}
+    deck_title = deck_data.get("presentation_title") or p.title
+    slide_count = len(deck_data.get("slides") or [])
+    summary = (
+        f'Presentation **{deck_title}** ({slide_count} slides) is ready.'
+        if slide_count
+        else f'Presentation **{deck_title}** is ready.'
+    )
+    _sync_chat_message(db, p, summary)
     _touch(
         db,
         p,
@@ -96,6 +117,7 @@ def _fail(db, presentation_id, exc):
     p = db.get(Presentation, presentation_id)
     if p is not None:
         message = deck_generation.generation_error_message(exc)
+        _sync_chat_message(db, p, f"Presentation generation failed: {message[:300]}")
         _touch(db, p, status=PresentationStatus.FAILED, error=message[:500])
 
 
@@ -137,6 +159,11 @@ def fail_interrupted_jobs() -> int:
             .all()
         )
         for p in stuck:
+            _sync_chat_message(
+                db,
+                p,
+                "Presentation generation was interrupted by a server restart.",
+            )
             _touch(
                 db,
                 p,

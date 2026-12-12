@@ -22,6 +22,13 @@ function extractAnalysisMeta(content) {
   return { filename: m[1] || null, sheet: m[2] || null }
 }
 
+function extractPresentationIdFromMessage(m) {
+  if (m?.presentation?.id != null) return Number(m.presentation.id)
+  if (m?.presentationId != null) return Number(m.presentationId)
+  const match = /^presentation:(\d+)$/i.exec(String(m?.artifact_path || ''))
+  return match ? Number(match[1]) : null
+}
+
 function cleanSingleLine(value) {
   return String(value || '').replace(/\s+/g, ' ').trim()
 }
@@ -245,6 +252,65 @@ export default function App() {
     loadPresentations()
   }, [loadPresentations])
 
+  // Live-poll any active (PENDING / RUNNING) presentations so in-chat progress stages update smoothly
+  const activePresIdsKey = useMemo(
+    () =>
+      presentations
+        .filter((p) => p.status === 'PENDING' || p.status === 'RUNNING')
+        .map((p) => p.id)
+        .sort((a, b) => a - b)
+        .join(','),
+    [presentations]
+  )
+
+  useEffect(() => {
+    if (!activePresIdsKey) return
+    const ids = activePresIdsKey.split(',').map(Number).filter(Boolean)
+    let cancelled = false
+
+    const tick = async () => {
+      try {
+        const updates = await Promise.all(
+          ids.map((id) => api.getPresentation(id).catch(() => null))
+        )
+        if (cancelled) return
+        const valid = updates.filter(Boolean)
+        if (!valid.length) return
+
+        const byId = new Map(valid.map((p) => [Number(p.id), p]))
+        setPresentations((prev) =>
+          prev.map((item) => byId.get(Number(item.id)) || item)
+        )
+
+        const newlyFinished = valid.filter(
+          (p) => p.status !== 'PENDING' && p.status !== 'RUNNING'
+        )
+        for (const p of newlyFinished) {
+          if (p.status === 'FAILED' && p.error) {
+            setChatError(p.error)
+          }
+          const pConvId = p.options?.conversation_id
+          if (activeConvId != null && (pConvId == null || Number(pConvId) === Number(activeConvId))) {
+            api
+              .listMessages(activeConvId)
+              .then((list) => {
+                if (!cancelled) setMessages(list)
+              })
+              .catch(() => {})
+          }
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }
+
+    const timer = setInterval(tick, 1500)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [activePresIdsKey, activeConvId])
+
   // Load saved infographics strictly for the active chat
   const loadInfographics = useCallback(
     async (convIdOverride = undefined) => {
@@ -346,8 +412,11 @@ export default function App() {
     // Map presentation IDs to in-chat messages when created/present in this conversation
     const presMsgById = new Map()
     for (const m of messages) {
-      if (m.sender !== 'user' && m.presentation?.id != null) {
-        presMsgById.set(Number(m.presentation.id), m)
+      if (m.sender !== 'user') {
+        const pid = extractPresentationIdFromMessage(m)
+        if (pid != null) {
+          presMsgById.set(pid, m)
+        }
       }
     }
 
@@ -384,6 +453,13 @@ export default function App() {
     }
 
     for (const p of presentations) {
+      const pConvId = p.options?.conversation_id
+      if (pConvId != null && activeConvId != null && Number(pConvId) !== Number(activeConvId)) {
+        continue
+      }
+      if (activeConvId == null && pConvId != null) {
+        continue
+      }
       const linkedMsg = presMsgById.get(Number(p.id)) || null
       const optDocIds = Array.isArray(p.options?.document_ids)
         ? p.options.document_ids.map(Number)
@@ -483,7 +559,7 @@ export default function App() {
     }
 
     return items
-  }, [infographics, presentations, messages, docs])
+  }, [infographics, presentations, messages, docs, activeConvId])
 
   const jumpToMessage = (messageId) => {
     const el = document.getElementById(`chat-msg-${messageId}`)
@@ -499,20 +575,29 @@ export default function App() {
     )
   }
 
-  // Poll a presentation job until it finishes
-  const waitForPresentation = async (presId) => {
-    for (let i = 0; i < 90; i++) {
-      const p = await api.getPresentation(presId)
-      if (p.status === 'COMPLETED' || p.status === 'FAILED' || p.status === 'CANCELLED') {
-        return p
+  // Hydrate presentation objects onto assistant presentation messages (survives page refreshes)
+  const hydratedMessages = useMemo(() => {
+    if (!messages.length) return messages
+    const byId = new Map(presentations.map((p) => [Number(p.id), p]))
+    return messages.map((m) => {
+      if (m.sender === 'user') return m
+      const pid = extractPresentationIdFromMessage(m)
+      if (m.feature !== 'presentation' && pid == null) return m
+      const livePres = pid != null ? byId.get(pid) : null
+      return {
+        ...m,
+        feature: 'presentation',
+        presentationId: pid,
+        presentation: livePres || m.presentation || null,
       }
-      await new Promise((r) => setTimeout(r, 2000))
-    }
-    return api.getPresentation(presId)
-  }
+    })
+  }, [messages, presentations])
 
   // Unified send handler supporting all 4 Mode Pills
-  const send = async (text, { mode = 'chat', singleFileId = null, sheet = null } = {}) => {
+  const send = async (
+    text,
+    { mode = 'chat', singleFileId = null, sheet = null, presentationOptions = null } = {}
+  ) => {
     if (sending || activeId == null) return false
 
     const allDocs = docs || []
@@ -588,46 +673,41 @@ export default function App() {
         return true
       }
 
-      // 2) PRESENTATION MODE (restricted strictly to THIS chat's documents)
+      // 2) PRESENTATION MODE (connected to Presentation API + live slide deck in chat)
       if (mode === 'presentation') {
         const targetDoc = allDocs.find((d) => d.id === singleFileId) || null
         const chatDocIds = allDocs
-          .filter((d) => ['pdf', 'docx', 'txt'].includes((d.file_type || '').toLowerCase()))
+          .filter((d) =>
+            ['pdf', 'docx', 'txt', 'csv', 'xlsx', 'xlsm'].includes(
+              (d.file_type || '').toLowerCase()
+            )
+          )
           .map((d) => d.id)
         if (!targetDoc && chatDocIds.length === 0) {
-          throw new Error('Upload a .pdf, .docx, or .txt document into this chat first.')
+          throw new Error(
+            'Upload a document (.pdf, .docx, .txt) or spreadsheet (.csv, .xlsx) into this chat first.'
+          )
         }
         const topicText = text.length >= 3 ? text : `${text} overview`
         const created = await api.createPresentation(activeId, {
           topic: topicText.slice(0, 300),
+          numSlides: presentationOptions?.numSlides ?? 'auto',
+          theme: presentationOptions?.theme || 'modern',
           documentIds: targetDoc ? [targetDoc.id] : chatDocIds,
+          conversationId: conv.id,
         })
-        const finished = await waitForPresentation(created.id)
-        await loadPresentations()
 
-        if (finished.status === 'FAILED') {
-          throw new Error(finished.error || 'Presentation generation failed.')
+        setPresentations((prev) => [
+          created,
+          ...prev.filter((item) => Number(item.id) !== Number(created.id)),
+        ])
+
+        const freshMessages = await api.listMessages(conv.id)
+        setMessages(freshMessages)
+
+        if (created.status === 'FAILED') {
+          setChatError(created.error || 'Presentation generation failed.')
         }
-
-        const savedUserMsg = await api.sendMessage(conv.id, text, 'presentation')
-        const replyText =
-          finished.status === 'COMPLETED'
-            ? `Presentation "${finished.title}" is ready to download (.pptx).`
-            : `Presentation "${finished.title}" started (status: ${finished.status}). Check Studio Outputs on the right.`
-        const savedAssistant = await api.sendMessage(conv.id, replyText, 'presentation')
-
-        setMessages((m) =>
-          m
-            .map((x) => (x.id === tempId ? { ...savedUserMsg, feature: 'presentation' } : x))
-            .concat([
-              {
-                ...savedAssistant,
-                feature: 'presentation',
-                source_filename: targetDoc?.filename || null,
-                presentation: finished,
-              },
-            ])
-        )
         return true
       }
 
@@ -1009,7 +1089,7 @@ export default function App() {
         <ChatWindow
           notebook={active}
           conversation={activeConv}
-          messages={messages}
+          messages={hydratedMessages}
           loading={msgLoading}
           sending={sending}
           onSend={send}

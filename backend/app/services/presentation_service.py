@@ -7,17 +7,25 @@ from sqlalchemy.orm import Session
 
 from app.artifacts import manager as artifacts
 from app.core.exceptions import ConflictError, InvalidFileError, NotFoundError
-from app.database.models import Notebook, Presentation, PresentationStatus
+from app.database.models import Conversation, Notebook, Presentation, PresentationStatus
 from app.jobs.manager import job_manager
 from app.presentations import runner
 from app.presentations.rendering import render_deck
 from app.presentations.repository import selected_documents
 from app.presentations.schemas.slide_content import PresentationContent
 from app.schemas.presentations import PresentationCreate
+from app.services import chat_service
 
 
 def create_presentation(db: Session, notebook: Notebook, data: PresentationCreate) -> Presentation:
     selected_documents(db, notebook, data.document_ids)
+
+    conversation: Conversation | None = None
+    if data.conversation_id is not None:
+        conversation = db.get(Conversation, data.conversation_id)
+        if conversation is None or conversation.notebook_id != notebook.id:
+            raise NotFoundError("Conversation not found in this notebook.")
+
     p = Presentation(
         notebook_id=notebook.id,
         title=data.title or data.topic[:150],
@@ -28,6 +36,33 @@ def create_presentation(db: Session, notebook: Notebook, data: PresentationCreat
     db.add(p)
     db.commit()
     db.refresh(p)
+
+    if conversation is not None:
+        user_msg = chat_service.add_message(
+            db,
+            conversation,
+            data.topic,
+            sender="user",
+            feature="presentation",
+        )
+        assistant_msg = chat_service.add_message(
+            db,
+            conversation,
+            f'Generating presentation "{p.title}"…',
+            sender="assistant",
+            feature="presentation",
+            artifact_path=f"presentation:{p.id}",
+            artifact_type="presentation",
+        )
+        p.options = {
+            **(p.options or {}),
+            "conversation_id": conversation.id,
+            "user_message_id": user_msg.id,
+            "assistant_message_id": assistant_msg.id,
+        }
+        db.commit()
+        db.refresh(p)
+
     job_manager.submit(runner.run_generation, p.id)
     db.refresh(p)
     return p
@@ -68,8 +103,24 @@ def get_download(p: Presentation) -> Path:
     return path
 
 
-def list_presentations(db: Session, notebook: Notebook) -> list[Presentation]:
-    return db.query(Presentation).filter(Presentation.notebook_id == notebook.id).order_by(Presentation.id.desc()).all()
+def list_presentations(
+    db: Session,
+    notebook: Notebook,
+    conversation_id: int | None = None,
+) -> list[Presentation]:
+    rows = (
+        db.query(Presentation)
+        .filter(Presentation.notebook_id == notebook.id)
+        .order_by(Presentation.id.desc())
+        .all()
+    )
+    if conversation_id is None:
+        return rows
+    return [
+        p
+        for p in rows
+        if (p.options or {}).get("conversation_id") == conversation_id
+    ]
 
 
 def delete_presentation(db: Session, p: Presentation) -> None:
