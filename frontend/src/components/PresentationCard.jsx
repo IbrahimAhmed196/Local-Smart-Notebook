@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import * as api from '../services/api.js'
 import { displayFileName } from '../ui.js'
 
-// In-memory cache so revisiting or scrolling past a completed deck renders immediately.
+// In-memory cache & in-flight deduplication so revisiting or syncing titles never re-fetches.
 const deckCache = new Map()
+const deckInFlight = new Map()
 
 const THEME_STYLES = {
   modern: {
@@ -616,11 +617,45 @@ function SlideCanvas({ slide, deckTitle, audience, totalSlides, themeStyle, dire
   )
 }
 
+export function extractDeckGeneratedTitle(deck) {
+  if (!deck) return null
+  return (
+    deck.presentation_title?.trim() ||
+    deck.title?.trim() ||
+    deck.slides?.[0]?.title?.trim() ||
+    null
+  )
+}
+
+export function getCachedDeckTitle(presId, updatedAt) {
+  if (presId == null) return null
+  const cached = deckCache.get(`${presId}:${updatedAt || 'latest'}`)
+  return extractDeckGeneratedTitle(cached)
+}
+
+export async function fetchPresentationDeckCached(presId, updatedAt) {
+  if (presId == null) return null
+  const key = `${presId}:${updatedAt || 'latest'}`
+  if (deckCache.has(key)) return deckCache.get(key)
+  if (deckInFlight.has(key)) return deckInFlight.get(key)
+  const req = api
+    .getPresentationDeck(presId)
+    .then((data) => {
+      deckCache.set(key, data)
+      return data
+    })
+    .finally(() => {
+      deckInFlight.delete(key)
+    })
+  deckInFlight.set(key, req)
+  return req
+}
+
 export default function PresentationCard({
   presentation: initialPresentation,
   presentationId: explicitId,
   fallbackText,
-  onDownloadPresentation,
+  onMetaResolved,
 }) {
   const presId = initialPresentation?.id ?? explicitId ?? null
   const [fetchedPres, setFetchedPres] = useState(null)
@@ -664,12 +699,9 @@ export default function PresentationCard({
     let cancelled = false
     setDeckLoading(true)
     setDeckError('')
-    api
-      .getPresentationDeck(presId)
+    fetchPresentationDeckCached(presId, presentation?.updated_at)
       .then((data) => {
-        if (cancelled) return
-        deckCache.set(key, data)
-        setDeck(data)
+        if (!cancelled && data) setDeck(data)
       })
       .catch((err) => {
         if (!cancelled) setDeckError(err.message || 'Could not load slide deck preview.')
@@ -712,6 +744,26 @@ export default function PresentationCard({
     }
   }
 
+  // Notify parent header whenever resolved presentation or generated deck title becomes available
+  const resolvedGeneratedTitle = useMemo(
+    () =>
+      deck?.presentation_title?.trim() ||
+      deck?.title?.trim() ||
+      deck?.slides?.[0]?.title?.trim() ||
+      null,
+    [deck]
+  )
+
+  useEffect(() => {
+    if (!onMetaResolved) return
+    if (presentation || resolvedGeneratedTitle) {
+      onMetaResolved({
+        presentation: presentation || null,
+        title: resolvedGeneratedTitle,
+      })
+    }
+  }, [onMetaResolved, presentation, resolvedGeneratedTitle])
+
   // 1) Live Generation Progress State
   if (isGenerating && presId != null) {
     const steps = ['Read sources', 'Outline', 'Write slides', 'Render .pptx']
@@ -719,18 +771,18 @@ export default function PresentationCard({
       <div className="rounded-xl border border-[#263449] bg-[#0C1320] p-4 sm:p-5 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-violet-400/35 bg-violet-500/15 text-violet-300">
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-violet-300 border-t-transparent" />
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#3B82F6]/40 bg-[#2563EB]/15 text-[#60A5FA]">
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#60A5FA] border-t-transparent" />
             </span>
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-[#E2E8F0]">
-                {presentation?.title || 'Generating Presentation…'}
+                {resolvedGeneratedTitle || presentation?.title || 'Generating Presentation…'}
               </p>
-              <p className="text-xs text-violet-300/90">{stageInfo.label}</p>
+              <p className="text-xs text-[#93C5FD]">{stageInfo.label}</p>
             </div>
           </div>
 
-          <span className="shrink-0 rounded-full border border-violet-400/30 bg-violet-500/12 px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-violet-200">
+          <span className="shrink-0 rounded-full border border-[#3B82F6]/35 bg-[#2563EB]/15 px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[#93C5FD]">
             {stageInfo.pct}%
           </span>
         </div>
@@ -738,7 +790,7 @@ export default function PresentationCard({
         {/* Smooth Progress Bar */}
         <div className="h-2 w-full overflow-hidden rounded-full bg-[#1B2432]">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-violet-500 to-[#3B82F6] transition-all duration-500 ease-out"
+            className="h-full rounded-full bg-gradient-to-r from-[#2563EB] to-[#3B82F6] transition-all duration-500 ease-out"
             style={{ width: `${stageInfo.pct}%` }}
           />
         </div>
@@ -754,7 +806,7 @@ export default function PresentationCard({
                 key={label}
                 className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
                   current
-                    ? 'border-violet-400/45 bg-violet-500/15 text-violet-200'
+                    ? 'border-[#3B82F6]/45 bg-[#2563EB]/15 text-[#93C5FD]'
                     : done
                       ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
                       : 'border-[#263449]/70 bg-[#111827]/60 text-[#94A3B8]'
@@ -805,7 +857,7 @@ export default function PresentationCard({
     )
   }
 
-  const deckTitle = deck.presentation_title || presentation?.title || 'Presentation'
+  const deckTitle = resolvedGeneratedTitle || presentation?.title || 'Presentation'
 
   return (
     <div
@@ -938,7 +990,7 @@ export default function PresentationCard({
                     aria-expanded={showNotes}
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition duration-150 cursor-pointer ${
                       showNotes
-                        ? 'border-violet-400/45 bg-violet-500/15 text-violet-200'
+                        ? 'border-[#3B82F6]/45 bg-[#2563EB]/15 text-[#93C5FD]'
                         : 'border-[#263449] bg-[#111827]/80 text-[#94A3B8] hover:text-[#E2E8F0]'
                     }`}
                   >
@@ -962,20 +1014,10 @@ export default function PresentationCard({
                     </span>
                   </button>
                 )}
-
-                {presentation?.status === 'COMPLETED' && onDownloadPresentation && (
-                  <button
-                    type="button"
-                    onClick={() => onDownloadPresentation(presentation)}
-                    className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-[#3B82F6]/40 bg-[#3B82F6]/12 px-2.5 py-1 text-[11px] font-medium text-[#93C5FD] hover:bg-[#3B82F6] hover:text-white transition duration-150 cursor-pointer"
-                  >
-                    <span>Download full deck (.pptx)</span>
-                  </button>
-                )}
               </div>
 
               {showNotes && currentSlide?.speaker_notes && (
-                <div className="rounded-xl border border-[#263449] border-l-[3px] border-l-violet-400 bg-[#0A101B] px-3.5 py-2.5 text-xs text-[#CBD5E1] leading-relaxed">
+                <div className="rounded-xl border border-[#263449] border-l-[3px] border-l-[#3B82F6] bg-[#0A101B] px-3.5 py-2.5 text-xs text-[#CBD5E1] leading-relaxed">
                   {currentSlide.speaker_notes}
                 </div>
               )}

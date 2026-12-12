@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getBaseUrl } from '../services/api.js'
-import { displayFileName } from '../ui.js'
+import { ARTIFACT_THEME, displayFileName } from '../ui.js'
 
 function fmtSize(bytes) {
   const b = Number(bytes) || 0
@@ -37,16 +37,16 @@ function fmtFullTimestamp(ts) {
 
 const STUDIO_KIND_BADGE = {
   analysis: {
-    label: 'Analysis',
-    cls: 'border-sky-400/25 bg-sky-500/10 text-sky-300',
+    label: ARTIFACT_THEME.analysis.shortLabel,
+    cls: ARTIFACT_THEME.analysis.studioBadge,
   },
   presentation: {
-    label: 'Presentation',
-    cls: 'border-violet-400/30 bg-violet-500/12 text-violet-300',
+    label: ARTIFACT_THEME.presentation.shortLabel,
+    cls: ARTIFACT_THEME.presentation.studioBadge,
   },
   infographic: {
-    label: 'Infographic',
-    cls: 'border-fuchsia-400/25 bg-fuchsia-500/10 text-fuchsia-300',
+    label: ARTIFACT_THEME.infographic.shortLabel,
+    cls: ARTIFACT_THEME.infographic.studioBadge,
   },
 }
 
@@ -180,7 +180,7 @@ function FileTypeTile({ ext, isSheet }) {
 function StudioKindTile({ kind, sizeCls = 'h-10 w-10' }) {
   if (kind === 'infographic') {
     return (
-      <span className={`inline-flex ${sizeCls} shrink-0 items-center justify-center rounded-lg border border-fuchsia-400/25 bg-fuchsia-500/12 text-fuchsia-300`}>
+      <span className={`inline-flex ${sizeCls} shrink-0 items-center justify-center rounded-lg border ${ARTIFACT_THEME.infographic.studioTile}`}>
         <svg aria-hidden="true" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-4 w-4">
           <rect x="2.5" y="3" width="13" height="12" rx="2" />
           <circle cx="6.75" cy="7" r="1.15" />
@@ -191,7 +191,7 @@ function StudioKindTile({ kind, sizeCls = 'h-10 w-10' }) {
   }
   if (kind === 'presentation') {
     return (
-      <span className={`inline-flex ${sizeCls} shrink-0 items-center justify-center rounded-lg border border-violet-400/30 bg-violet-500/12 text-violet-300`}>
+      <span className={`inline-flex ${sizeCls} shrink-0 items-center justify-center rounded-lg border ${ARTIFACT_THEME.presentation.studioTile}`}>
         <svg aria-hidden="true" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-4 w-4">
           <rect x="2.5" y="3" width="13" height="9" rx="1.75" />
           <path strokeLinecap="round" strokeLinejoin="round" d="M9 12v3M6.25 15h5.5M6 8.5V7.25M9 8.5V6M12 8.5V6.75" />
@@ -200,7 +200,7 @@ function StudioKindTile({ kind, sizeCls = 'h-10 w-10' }) {
     )
   }
   return (
-    <span className={`inline-flex ${sizeCls} shrink-0 items-center justify-center rounded-lg border border-sky-400/25 bg-sky-500/12 text-sky-300`}>
+    <span className={`inline-flex ${sizeCls} shrink-0 items-center justify-center rounded-lg border ${ARTIFACT_THEME.analysis.studioTile}`}>
       <svg aria-hidden="true" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-4 w-4">
         <path strokeLinecap="round" strokeLinejoin="round" d="M3 14.25h12M4.75 11.75l2.75-3 2.25 2 3.5-4.5" />
       </svg>
@@ -217,10 +217,13 @@ function StudioOutputCard({
 }) {
   const [thumbFailed, setThumbFailed] = useState(false)
 
+  const theme = ARTIFACT_THEME[item.kind] || ARTIFACT_THEME.analysis
   const badge = STUDIO_KIND_BADGE[item.kind] || STUDIO_KIND_BADGE.analysis
   const timeLabel = fmtStudioTime(item.timestamp, needsSeconds)
   const fullTime = fmtFullTimestamp(item.timestamp)
-  const canPreview = Boolean(item.messageId || resolvedImg)
+  const canDownloadLegacyPres =
+    item.kind === 'presentation' && item.status === 'COMPLETED' && Boolean(item.presentation)
+  const canPreview = Boolean(item.messageId || resolvedImg || canDownloadLegacyPres)
   const showThumb = Boolean(resolvedImg && !thumbFailed)
 
   const showSourceLine =
@@ -235,8 +238,17 @@ function StudioOutputCard({
     fullTime ? `Created: ${fullTime}` : null,
   ].filter(Boolean)
 
+  const hoverActionBorderCls =
+    item.kind === 'presentation'
+      ? 'hover:border-[#3B82F6]/55'
+      : item.kind === 'analysis'
+        ? 'hover:border-[#10B981]/55'
+        : 'hover:border-violet-400/50'
+
   return (
-    <div className="group flex items-center justify-between gap-2.5 rounded-xl border border-[#263449]/90 bg-[#1B2432]/75 p-2.5 text-xs hover:border-violet-400/45 hover:bg-[#1B2432] transition-all duration-150">
+    <div
+      className={`group flex items-center justify-between gap-2.5 rounded-xl border border-[#263449]/90 bg-[#1B2432]/75 p-2.5 text-xs hover:bg-[#1B2432] transition-all duration-150 ${theme.studioCardBorder}`}
+    >
       <button
         type="button"
         title={tooltipParts.join('\n')}
@@ -262,7 +274,7 @@ function StudioOutputCard({
         )}
 
         <span className="min-w-0 flex-1">
-          {/* Primary Descriptive Title */}
+          {/* Primary Descriptive Generated Title */}
           <span className="block truncate text-[12.5px] font-semibold text-[#E2E8F0] leading-snug">
             {item.title}
           </span>
@@ -310,15 +322,15 @@ function StudioOutputCard({
         </span>
       </button>
 
-      {/* Preview / Open + Download Actions */}
+      {/* Preview / Jump + Download Actions */}
       <div className="flex shrink-0 items-center gap-1 self-center">
-        {canPreview && (
+        {(item.messageId || resolvedImg) && (
           <button
             type="button"
             onClick={onOpen}
             title={item.messageId ? 'Jump to output in chat' : 'Open preview in new tab'}
             aria-label={item.messageId ? `View ${item.title} in chat` : `Preview ${item.title}`}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#263449] bg-[#111827]/80 text-[#94A3B8] hover:border-violet-400/50 hover:bg-[#263449] hover:text-white transition duration-150 cursor-pointer"
+            className={`flex h-7 w-7 items-center justify-center rounded-lg border border-[#263449] bg-[#111827]/80 text-[#94A3B8] ${hoverActionBorderCls} hover:bg-[#263449] hover:text-white transition duration-150 cursor-pointer`}
           >
             {item.messageId ? (
               <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-3.5 w-3.5">
@@ -336,9 +348,14 @@ function StudioOutputCard({
         {item.kind === 'presentation' && item.status === 'COMPLETED' && item.presentation && (
           <button
             type="button"
-            onClick={() => onDownloadPresentation?.(item.presentation)}
+            onClick={() =>
+              onDownloadPresentation?.({
+                ...item.presentation,
+                title: item.title || item.presentation.title,
+              })
+            }
             title={`Download ${item.title} (.pptx)`}
-            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#3B82F6] px-2 text-[11px] font-medium text-white hover:bg-[#2563EB] transition duration-150 cursor-pointer"
+            className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition duration-150 cursor-pointer ${theme.primaryBtn}`}
           >
             <span>.pptx</span>
             <svg aria-hidden="true" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-3 w-3">
@@ -360,7 +377,7 @@ function StudioOutputCard({
             target="_blank"
             rel="noopener noreferrer"
             title={`Download ${item.title} (.png)`}
-            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#3B82F6] px-2 text-[11px] font-medium text-white hover:bg-[#2563EB] transition duration-150"
+            className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition duration-150 ${theme.primaryBtn}`}
           >
             <span>.png</span>
             <svg aria-hidden="true" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-3 w-3">
@@ -987,6 +1004,9 @@ export default function SourcesSidebar({
               {STUDIO_TABS.map((tab) => {
                 const active = studioFilter === tab.id
                 const count = studioCounts[tab.id] || 0
+                const activeTabCls =
+                  ARTIFACT_THEME[tab.id]?.studioTabActive ||
+                  'bg-[#2563EB]/18 text-[#E2E8F0] border border-[#3B82F6]/40 shadow-xs'
                 return (
                   <button
                     key={tab.id}
@@ -997,7 +1017,7 @@ export default function SourcesSidebar({
                     onClick={() => setStudioFilter(tab.id)}
                     className={`flex-auto rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap text-center transition duration-150 cursor-pointer ${
                       active
-                        ? 'bg-violet-500/20 text-violet-200 border border-violet-400/35 shadow-xs'
+                        ? activeTabCls
                         : 'text-[#94A3B8] hover:bg-[#1B2432]/60 hover:text-[#E2E8F0] border border-transparent'
                     }`}
                   >
@@ -1087,10 +1107,19 @@ export default function SourcesSidebar({
 
               const openItem = () => {
                 if (item.messageId) {
-                  onJumpToMessage?.(item.messageId)
+                  onJumpToMessage?.(item.messageId, item.kind)
                   onCloseMobile?.()
                 } else if (resolvedImg) {
                   window.open(resolvedImg, '_blank', 'noopener,noreferrer')
+                } else if (
+                  item.kind === 'presentation' &&
+                  item.status === 'COMPLETED' &&
+                  item.presentation
+                ) {
+                  onDownloadPresentation?.({
+                    ...item.presentation,
+                    title: item.title || item.presentation.title,
+                  })
                 }
               }
 

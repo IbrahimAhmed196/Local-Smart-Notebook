@@ -273,6 +273,18 @@ export default function ChatInput({
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Studio tools">
           {MODES.map((m) => {
             const active = mode === m.id
+            const activePillCls =
+              m.id === 'presentation'
+                ? 'border-[#3B82F6]/65 bg-[#2563EB]/20 text-[#DBEAFE] shadow-xs'
+                : m.id === 'analysis'
+                  ? 'border-[#10B981]/65 bg-[#10B981]/[0.14] text-[#D1FAE5] shadow-xs'
+                  : 'border-violet-400/60 bg-violet-500/20 text-violet-100 shadow-xs'
+            const activeIconCls =
+              m.id === 'presentation'
+                ? 'text-[#60A5FA]'
+                : m.id === 'analysis'
+                  ? 'text-[#34D399]'
+                  : 'text-violet-300'
             return (
               <button
                 key={m.id}
@@ -283,16 +295,16 @@ export default function ChatInput({
                 onClick={() => setMode((cur) => (cur === m.id ? 'chat' : m.id))}
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition duration-150 cursor-pointer disabled:opacity-40 ${
                   active
-                    ? 'border-violet-400/60 bg-violet-500/20 text-violet-100 shadow-xs'
+                    ? activePillCls
                     : 'border-[#263449] bg-[#1B2432]/80 text-[#94A3B8] hover:border-[#3B82F6]/50 hover:bg-[#1B2432] hover:text-[#E2E8F0]'
                 }`}
               >
-                <span className={active ? 'text-violet-300' : 'text-[#94A3B8]'}>
+                <span className={active ? activeIconCls : 'text-[#94A3B8]'}>
                   <ModeIcon id={m.id} />
                 </span>
                 <span>{m.label}</span>
                 {active && (
-                  <span aria-hidden="true" className="ml-0.5 text-violet-200/80 hover:text-white">
+                  <span aria-hidden="true" className="ml-0.5 opacity-80 hover:opacity-100 hover:text-white">
                     ×
                   </span>
                 )}
@@ -348,7 +360,7 @@ export default function ChatInput({
                   <button
                     type="button"
                     onClick={() => setMode('analysis')}
-                    className="text-[11px] font-medium text-violet-300 hover:text-violet-200 transition duration-150 cursor-pointer"
+                    className="text-[11px] font-medium text-[#34D399] hover:text-[#6EE7B7] transition duration-150 cursor-pointer"
                   >
                     Switch to Data Analysis →
                   </button>

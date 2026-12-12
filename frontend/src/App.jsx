@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as api from './services/api.js'
-import { displayFileName } from './ui.js'
+import {
+  ARTIFACT_THEME,
+  cleanPromptFallback,
+  cleanSingleLine,
+  displayFileName,
+  extractInfographicTitleFromContent,
+  extractPresentationTitleFromContent,
+  resolveAnalysisGeneratedTitle,
+} from './ui.js'
 import AuthForm from './components/AuthForm.jsx'
 import Sidebar from './components/Sidebar.jsx'
 import ChatWindow from './components/ChatWindow.jsx'
 import SourcesSidebar from './components/SourcesSidebar.jsx'
+import {
+  extractDeckGeneratedTitle,
+  fetchPresentationDeckCached,
+} from './components/PresentationCard.jsx'
 
 const DEFAULT_FILTERS = { search: '', sort_by: 'uploaded_at', order: 'desc' }
 const SHEET_EXTS = new Set(['csv', 'xlsx', 'xlsm', 'xls'])
@@ -27,10 +39,6 @@ function extractPresentationIdFromMessage(m) {
   if (m?.presentationId != null) return Number(m.presentationId)
   const match = /^presentation:(\d+)$/i.exec(String(m?.artifact_path || ''))
   return match ? Number(match[1]) : null
-}
-
-function cleanSingleLine(value) {
-  return String(value || '').replace(/\s+/g, ' ').trim()
 }
 
 function isGenericOutputTitle(title, kind) {
@@ -85,6 +93,7 @@ export default function App() {
   const initializedConvRef = useRef(null)
 
   const [presentations, setPresentations] = useState([])
+  const [deckTitlesById, setDeckTitlesById] = useState({})
   const [infographics, setInfographics] = useState([])
 
   const [conversations, setConversations] = useState([])
@@ -252,6 +261,43 @@ export default function App() {
     loadPresentations()
   }, [loadPresentations])
 
+  // Resolve actual generated deck titles (`deck.presentation_title` / first slide title) for completed presentations
+  // so both Chat Artifact Cards and Right Sidebar Studio Outputs show the generated title instead of raw prompts.
+  useEffect(() => {
+    const completed = presentations.filter(
+      (p) => p.status === 'COMPLETED' && !deckTitlesById[p.id]
+    )
+    if (!completed.length) return
+    let cancelled = false
+
+    Promise.all(
+      completed.map(async (p) => {
+        try {
+          const deck = await fetchPresentationDeckCached(p.id, p.updated_at)
+          const gen = extractDeckGeneratedTitle(deck)
+          return gen ? [p.id, gen] : null
+        } catch {
+          return null
+        }
+      })
+    ).then((entries) => {
+      if (cancelled) return
+      const valid = entries.filter(Boolean)
+      if (!valid.length) return
+      setDeckTitlesById((prev) => {
+        const next = { ...prev }
+        for (const [id, title] of valid) {
+          next[id] = title
+        }
+        return next
+      })
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [presentations, deckTitlesById])
+
   // Live-poll any active (PENDING / RUNNING) presentations so in-chat progress stages update smoothly
   const activePresIdsKey = useMemo(
     () =>
@@ -404,32 +450,51 @@ export default function App() {
   }
 
   // Studio Outputs aggregated from DB-saved infographics, DB presentations, and chat analysis.
-  // Uses only real existing fields (generated titles, user prompts/topics, source filenames, timestamps, formats, and image URLs).
+  // Synchronizes generated titles and in-chat message linkage across Chat Stream and Studio Outputs.
   const studioItems = useMemo(() => {
     const items = []
     const docById = new Map((docs || []).map((d) => [Number(d.id), d]))
 
-    // Map presentation IDs to in-chat messages when created/present in this conversation
+    // Map presentation IDs and infographic artifact paths/URLs to in-chat messages
     const presMsgById = new Map()
+    const infoMsgByArtifact = new Map()
     for (const m of messages) {
-      if (m.sender !== 'user') {
-        const pid = extractPresentationIdFromMessage(m)
-        if (pid != null) {
-          presMsgById.set(pid, m)
-        }
+      if (m.sender === 'user') continue
+      const pid = extractPresentationIdFromMessage(m)
+      if (pid != null) {
+        presMsgById.set(pid, m)
+      }
+      if (m.feature === 'infographic') {
+        if (m.image_url) infoMsgByArtifact.set(String(m.image_url), m)
+        if (m.artifact_path) infoMsgByArtifact.set(`/artifacts/${m.artifact_path}`, m)
       }
     }
 
     for (const info of infographics) {
       const rawFile = info.source_filename || null
       const sourceName = rawFile ? displayFileName(rawFile) : null
-      const genTitle = !isGenericOutputTitle(info.title, 'infographic')
-        ? cleanSingleLine(info.title)
-        : ''
-      const promptTitle = cleanSingleLine(info.prompt)
+      const linkedMsg =
+        (info.image_url && infoMsgByArtifact.get(String(info.image_url))) ||
+        (info.file_path && infoMsgByArtifact.get(`/artifacts/${info.file_path}`)) ||
+        null
+
+      const rawInfoTitle = cleanSingleLine(info.title)
+      const rawInfoPrompt = cleanSingleLine(info.prompt)
+      const isTitleJustPrompt =
+        Boolean(rawInfoTitle && rawInfoPrompt) &&
+        rawInfoTitle.toLowerCase() === rawInfoPrompt.slice(0, 120).toLowerCase()
+
+      const captionTitle = extractInfographicTitleFromContent(linkedMsg?.content)
+      const genTitle =
+        !isGenericOutputTitle(rawInfoTitle, 'infographic') && !isTitleJustPrompt
+          ? rawInfoTitle
+          : !isGenericOutputTitle(captionTitle, 'infographic')
+            ? captionTitle
+            : ''
+
       const resolvedTitle =
         genTitle ||
-        promptTitle ||
+        cleanPromptFallback(rawInfoPrompt) ||
         sourceName ||
         `Infographic · ${formatFallbackTitleStamp(info.created_at, info.id)}`
 
@@ -446,8 +511,9 @@ export default function App() {
         rawFilename: rawFile,
         format,
         timestamp: info.created_at || null,
+        messageId: linkedMsg?.id ?? null,
         imageUrl: info.image_url || null,
-        downloadName: `${sanitizeDownloadBase(genTitle || sourceName, `infographic-${info.id}`)}.${format.toLowerCase()}`,
+        downloadName: `${sanitizeDownloadBase(resolvedTitle || sourceName, `infographic-${info.id}`)}.${format.toLowerCase()}`,
         searchExtra: [info.title, info.prompt, rawFile].filter(Boolean).join(' '),
       })
     }
@@ -476,14 +542,23 @@ export default function App() {
             : `${displayFileName(matchedDocs[0].filename)} +${matchedDocs.length - 1}`
       }
 
-      const genTitle = !isGenericOutputTitle(p.title, 'presentation')
-        ? cleanSingleLine(p.title)
-        : ''
-      const topicTitle = cleanSingleLine(p.options?.topic)
+      const rawPresTitle = cleanSingleLine(p.title)
+      const rawTopic = cleanSingleLine(p.options?.topic)
+      const isTitleJustTopic =
+        Boolean(rawPresTitle && rawTopic) &&
+        rawPresTitle.toLowerCase() === rawTopic.slice(0, 150).toLowerCase()
+
+      const deckTitle =
+        deckTitlesById[p.id] ||
+        extractPresentationTitleFromContent(linkedMsg?.content) ||
+        (!isGenericOutputTitle(rawPresTitle, 'presentation') && !isTitleJustTopic
+          ? rawPresTitle
+          : '')
+
       const ts = p.created_at || p.updated_at || null
       const resolvedTitle =
-        genTitle ||
-        topicTitle ||
+        deckTitle ||
+        cleanPromptFallback(rawTopic || rawPresTitle) ||
         sourceName ||
         `Presentation · ${formatFallbackTitleStamp(ts, p.id)}`
 
@@ -498,9 +573,11 @@ export default function App() {
         format: 'PPTX',
         timestamp: ts,
         status: p.status,
-        presentation: p,
+        presentation: { ...p, generatedTitle: resolvedTitle },
         messageId: linkedMsg?.id ?? null,
-        searchExtra: [p.title, p.options?.topic, rawFile, p.status].filter(Boolean).join(' '),
+        searchExtra: [resolvedTitle, p.title, p.options?.topic, rawFile, p.status]
+          .filter(Boolean)
+          .join(' '),
       })
     }
 
@@ -508,7 +585,6 @@ export default function App() {
       const m = messages[i]
       if (m.sender === 'user' || m.feature !== 'analysis') continue
 
-      // Find the paired user question that produced this analysis message
       let pairedPrompt = ''
       for (let j = i - 1; j >= 0; j--) {
         const prev = messages[j]
@@ -527,15 +603,7 @@ export default function App() {
           ? `${cleanBaseSource} · ${parsed.sheet}`
           : cleanBaseSource
 
-      const explicitTitle = !isGenericOutputTitle(m.title, 'analysis')
-        ? cleanSingleLine(m.title)
-        : ''
-      const resolvedTitle =
-        explicitTitle ||
-        pairedPrompt ||
-        sourceName ||
-        `Data Analysis · ${formatFallbackTitleStamp(m.timestamp, m.id)}`
-
+      const resolvedTitle = resolveAnalysisGeneratedTitle(m, pairedPrompt, sourceName)
       const chartUrl = m.image_url || m.imageUrl || null
       const format = chartUrl ? 'PNG' : 'Report'
 
@@ -551,47 +619,105 @@ export default function App() {
         timestamp: m.timestamp || null,
         messageId: m.id,
         imageUrl: chartUrl,
-        downloadName: `${sanitizeDownloadBase(sourceName || resolvedTitle, `analysis-${m.id}`)}-chart.png`,
-        searchExtra: [pairedPrompt, rawFile, parsed.sheet, chartUrl ? 'chart png' : 'report table']
+        downloadName: `${sanitizeDownloadBase(resolvedTitle || sourceName, `analysis-${m.id}`)}.png`,
+        searchExtra: [resolvedTitle, pairedPrompt, rawFile, parsed.sheet, chartUrl ? 'chart png' : 'report table']
           .filter(Boolean)
           .join(' '),
       })
     }
 
     return items
-  }, [infographics, presentations, messages, docs, activeConvId])
+  }, [infographics, presentations, deckTitlesById, messages, docs, activeConvId])
 
-  const jumpToMessage = (messageId) => {
+  const jumpToMessage = (messageId, kind = 'infographic') => {
     const el = document.getElementById(`chat-msg-${messageId}`)
     if (!el) return
     el.scrollIntoView({ behavior: 'smooth', block: 'center' })
     const card = el.firstElementChild || el
+    const ringColor =
+      ARTIFACT_THEME[kind]?.highlightRgba || 'rgba(59, 130, 246, 0.78)'
     card.animate?.(
       [
-        { boxShadow: '0 0 0 2px rgba(139, 92, 246, 0.75)' },
-        { boxShadow: '0 0 0 0px rgba(139, 92, 246, 0)' },
+        { boxShadow: `0 0 0 2px ${ringColor}` },
+        { boxShadow: '0 0 0 0px rgba(0, 0, 0, 0)' },
       ],
       { duration: 1500, easing: 'ease-out' }
     )
   }
 
-  // Hydrate presentation objects onto assistant presentation messages (survives page refreshes)
+  // Hydrate presentation objects & synchronized generated titles onto all artifact messages in chat
   const hydratedMessages = useMemo(() => {
     if (!messages.length) return messages
-    const byId = new Map(presentations.map((p) => [Number(p.id), p]))
-    return messages.map((m) => {
-      if (m.sender === 'user') return m
-      const pid = extractPresentationIdFromMessage(m)
-      if (m.feature !== 'presentation' && pid == null) return m
-      const livePres = pid != null ? byId.get(pid) : null
-      return {
-        ...m,
-        feature: 'presentation',
-        presentationId: pid,
-        presentation: livePres || m.presentation || null,
+    const presById = new Map(presentations.map((p) => [Number(p.id), p]))
+    const studioByMsgId = new Map()
+    for (const item of studioItems) {
+      if (item.messageId != null) {
+        studioByMsgId.set(Number(item.messageId), item)
       }
+    }
+
+    return messages.map((m, idx) => {
+      if (m.sender === 'user') return m
+      const studioMatch = studioByMsgId.get(Number(m.id)) || null
+      const pid = extractPresentationIdFromMessage(m)
+
+      if (m.feature === 'presentation' || pid != null) {
+        const livePres = pid != null ? presById.get(pid) : null
+        const genTitle =
+          studioMatch?.title ||
+          (pid != null ? deckTitlesById[pid] : null) ||
+          extractPresentationTitleFromContent(m.content) ||
+          cleanPromptFallback(livePres?.options?.topic || livePres?.title) ||
+          null
+        return {
+          ...m,
+          feature: 'presentation',
+          presentationId: pid,
+          presentation: livePres || m.presentation || null,
+          generatedTitle: genTitle,
+          source_filename: m.source_filename || studioMatch?.rawFilename || null,
+        }
+      }
+
+      if (m.feature === 'infographic') {
+        const genTitle =
+          studioMatch?.title ||
+          extractInfographicTitleFromContent(m.content) ||
+          null
+        return {
+          ...m,
+          generatedTitle: genTitle,
+          downloadName: studioMatch?.downloadName || null,
+          source_filename: m.source_filename || studioMatch?.rawFilename || null,
+        }
+      }
+
+      if (m.feature === 'analysis') {
+        let pairedPrompt = ''
+        for (let j = idx - 1; j >= 0; j--) {
+          const prev = messages[j]
+          if (prev.sender !== 'user' && prev.feature === 'analysis') break
+          if (prev.sender === 'user' && (prev.feature === 'analysis' || j === idx - 1)) {
+            pairedPrompt = cleanSingleLine(prev.content)
+            break
+          }
+        }
+        const parsed = extractAnalysisMeta(m.content)
+        const rawFile = m.source_filename || parsed.filename || null
+        const sourceName = rawFile ? displayFileName(rawFile) : ''
+        const genTitle =
+          studioMatch?.title ||
+          resolveAnalysisGeneratedTitle(m, pairedPrompt, sourceName)
+        return {
+          ...m,
+          generatedTitle: genTitle,
+          downloadName: studioMatch?.downloadName || null,
+        }
+      }
+
+      return m
     })
-  }, [messages, presentations])
+  }, [messages, presentations, deckTitlesById, studioItems])
 
   // Unified send handler supporting all 4 Mode Pills
   const send = async (

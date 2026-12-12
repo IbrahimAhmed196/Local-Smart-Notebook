@@ -2,14 +2,21 @@
 // Uses react-markdown + remark-gfm for rich Markdown & tables in both assistant
 // responses and RAG source excerpts, while preserving KaTeX math rendering,
 // clickable inline [n] citations, echoed-source cleanup, and Studio Artifact Cards.
-import { Children, isValidElement, cloneElement, useMemo, useState } from 'react'
+import { Children, isValidElement, cloneElement, useCallback, useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import { getBaseUrl } from '../services/api.js'
-import { displayFileName } from '../ui.js'
-import PresentationCard from './PresentationCard.jsx'
+import {
+  ARTIFACT_THEME,
+  displayFileName,
+  extractInfographicTitleFromContent,
+  extractMarkdownTableAsCsv,
+  extractPresentationTitleFromContent,
+  resolveAnalysisGeneratedTitle,
+} from '../ui.js'
+import PresentationCard, { getCachedDeckTitle } from './PresentationCard.jsx'
 
 const CODE_SPLIT_RE = /(```[\s\S]*?```|`[^`\n]+`)/g
 const MATH_TOKEN_RE = /\\\[([\s\S]*?)\\\]|\\\(([\s\S]*?)\\\)/g
@@ -832,6 +839,7 @@ export default function MessageBubble({
 
   const isArtifact = !mine && Boolean(message.feature && ARTIFACT_META[message.feature])
   const artifactInfo = isArtifact ? ARTIFACT_META[message.feature] : null
+  const artifactTheme = isArtifact ? ARTIFACT_THEME[message.feature] || null : null
   const presentationId = useMemo(() => {
     if (message.presentation?.id != null) return Number(message.presentation.id)
     if (message.presentationId != null) return Number(message.presentationId)
@@ -842,6 +850,22 @@ export default function MessageBubble({
     !mine &&
     message.feature === 'presentation' &&
     Boolean(message.presentation || presentationId != null)
+
+  const [resolvedPresMeta, setResolvedPresMeta] = useState(() => ({
+    presentation: null,
+    title: getCachedDeckTitle(presentationId, message.presentation?.updated_at),
+  }))
+
+  const handlePresMetaResolved = useCallback((meta) => {
+    setResolvedPresMeta((prev) => {
+      const nextPres = meta?.presentation || prev.presentation
+      const nextTitle = meta?.title || prev.title
+      if (prev.presentation === nextPres && prev.title === nextTitle) return prev
+      return { presentation: nextPres, title: nextTitle }
+    })
+  }, [])
+
+  const effectivePresentation = message.presentation || resolvedPresMeta.presentation
   const parsedAnalysisFile =
     message.feature === 'analysis'
       ? /^Analysis of \*\*(.+?)\*\*/.exec(String(message.content || ''))?.[1] || null
@@ -851,6 +875,73 @@ export default function MessageBubble({
     (Array.isArray(message.sources) && message.sources[0]) ||
     parsedAnalysisFile ||
     null
+
+  const artifactHeaderTitle = useMemo(() => {
+    if (!isArtifact) return null
+
+    if (message.feature === 'presentation') {
+      return (
+        resolvedPresMeta.title ||
+        getCachedDeckTitle(presentationId, effectivePresentation?.updated_at) ||
+        message.generatedTitle ||
+        extractPresentationTitleFromContent(message.content) ||
+        effectivePresentation?.title?.trim() ||
+        null
+      )
+    }
+
+    if (message.feature === 'infographic') {
+      return (
+        message.generatedTitle ||
+        extractInfographicTitleFromContent(message.content) ||
+        (sourceFilename ? displayFileName(sourceFilename) : null)
+      )
+    }
+
+    if (message.feature === 'analysis') {
+      return (
+        message.generatedTitle ||
+        resolveAnalysisGeneratedTitle(
+          message,
+          '',
+          sourceFilename ? displayFileName(sourceFilename) : ''
+        )
+      )
+    }
+
+    return null
+  }, [
+    isArtifact,
+    message,
+    resolvedPresMeta.title,
+    presentationId,
+    effectivePresentation?.updated_at,
+    effectivePresentation?.title,
+    sourceFilename,
+  ])
+
+  const analysisCsvData = useMemo(
+    () => (isArtifact && message.feature === 'analysis' ? extractMarkdownTableAsCsv(message.content) : null),
+    [isArtifact, message.feature, message.content]
+  )
+
+  const downloadAnalysisCsv = useCallback(() => {
+    if (!analysisCsvData) return
+    const base = String(message.downloadName || artifactHeaderTitle || 'analysis-table')
+      .replace(/\.(png|csv|xlsx)$/i, '')
+      .replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 72) || 'analysis-table'
+    const blob = new Blob([analysisCsvData], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${base}.csv`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }, [analysisCsvData, message.downloadName, artifactHeaderTitle])
 
   const [sourcesOpen, setSourcesOpen] = useState(false)
   const [expandedMap, setExpandedMap] = useState({})
@@ -1004,37 +1095,45 @@ export default function MessageBubble({
     >
       <div
         className={`group/msg min-w-0 ${bubbleSizeCls} rounded-2xl rounded-bl-sm border border-[#263449] bg-[#1B2432] text-sm text-[#E2E8F0] overflow-hidden shadow-sm shadow-black/25 transition-[max-width,background-color,border-color] duration-200 ${
-          isArtifact ? 'border-l-[3px] border-l-violet-500' : ''
+          artifactTheme ? artifactTheme.cardBorderLeft : ''
         }`}
       >
-        {/* Studio Artifact Header Toolbar (Infographic / Presentation / Data Analysis) */}
+        {/* Studio Artifact Header Toolbar (Presentation / Infographic / Data Analysis) */}
         {isArtifact && artifactInfo && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#263449] bg-[#111827]/90 px-4 sm:px-5 py-2.5">
-            <div className="flex min-w-0 items-center gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 font-semibold text-violet-200">
+            <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
+              <span
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 font-semibold ${
+                  artifactTheme?.headerBadge || 'border-[#3B82F6]/45 bg-[#2563EB]/15 text-[#93C5FD]'
+                }`}
+              >
                 <StudioFeatureIcon feature={message.feature} />
-                <span>{artifactInfo.label}</span>
+                <span>{artifactTheme?.label || artifactInfo.label}</span>
               </span>
-              {isPresentationCard && message.presentation?.title && (
+
+              {artifactHeaderTitle && (
                 <span
-                  title={message.presentation.title}
-                  className="truncate font-semibold text-[#E2E8F0]"
+                  title={artifactHeaderTitle}
+                  className="min-w-0 truncate text-[13px] font-semibold text-[#E2E8F0]"
                 >
-                  {message.presentation.title}
+                  {artifactHeaderTitle}
                 </span>
               )}
-              {sourceFilename && (
-                <span
-                  title={sourceFilename}
-                  className="truncate rounded-md border border-[#263449] bg-[#090D14] px-2 py-0.5 text-[11px] text-[#94A3B8]"
-                >
-                  {displayFileName(sourceFilename)}
-                </span>
-              )}
+
+              {sourceFilename &&
+                displayFileName(sourceFilename).toLowerCase() !==
+                  String(artifactHeaderTitle || '').toLowerCase() && (
+                  <span
+                    title={sourceFilename}
+                    className="hidden sm:inline-flex max-w-[180px] shrink-0 truncate rounded-md border border-[#263449] bg-[#090D14] px-2 py-0.5 text-[11px] text-[#94A3B8]"
+                  >
+                    {displayFileName(sourceFilename)}
+                  </span>
+                )}
             </div>
 
-            <div className="flex items-center gap-1.5 text-xs">
-              {displayContent && (
+            <div className="flex shrink-0 items-center gap-1.5 text-xs">
+              {displayContent && !isPresentationCard && (
                 <button
                   type="button"
                   onClick={copyContent}
@@ -1048,6 +1147,23 @@ export default function MessageBubble({
                 >
                   <CopyFeedbackIcon copied={copied} />
                   <span>{copied ? 'Copied' : 'Copy'}</span>
+                </button>
+              )}
+
+              {analysisCsvData && (
+                <button
+                  type="button"
+                  onClick={downloadAnalysisCsv}
+                  title="Export summary table (.csv)"
+                  aria-label="Export summary table as CSV"
+                  className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-medium transition duration-150 cursor-pointer ${
+                    artifactTheme?.primaryBtn || 'bg-[#059669] hover:bg-[#047857] text-white'
+                  }`}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-3 w-3">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M7 2.25v6.5m0 0-2.25-2.25M7 8.75l2.25-2.25M2.75 11.5h8.5" />
+                  </svg>
+                  <span>.csv</span>
                 </button>
               )}
 
@@ -1068,11 +1184,16 @@ export default function MessageBubble({
 
                   <a
                     href={imageUrl}
-                    download={message.feature === 'analysis' ? 'analysis-chart.png' : 'infographic.png'}
+                    download={
+                      message.downloadName ||
+                      (message.feature === 'analysis' ? 'analysis-chart.png' : 'infographic.png')
+                    }
                     target="_blank"
                     rel="noopener noreferrer"
                     title="Download PNG image"
-                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#3B82F6] px-2.5 text-[11px] font-medium text-white hover:bg-[#2563EB] transition duration-150"
+                    className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-medium transition duration-150 ${
+                      artifactTheme?.primaryBtn || 'bg-[#3B82F6] hover:bg-[#2563EB] text-white'
+                    }`}
                   >
                     <svg aria-hidden="true" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-3 w-3">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M7 2.25v6.5m0 0-2.25-2.25M7 8.75l2.25-2.25M2.75 11.5h8.5" />
@@ -1082,12 +1203,19 @@ export default function MessageBubble({
                 </>
               )}
 
-              {message.presentation && message.presentation.status === 'COMPLETED' && (
+              {effectivePresentation && effectivePresentation.status === 'COMPLETED' && (
                 <button
                   type="button"
-                  onClick={() => onDownloadPresentation?.(message.presentation)}
+                  onClick={() =>
+                    onDownloadPresentation?.({
+                      ...effectivePresentation,
+                      title: artifactHeaderTitle || effectivePresentation.title,
+                    })
+                  }
                   title="Download PowerPoint (.pptx)"
-                  className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#3B82F6] px-2.5 text-[11px] font-medium text-white hover:bg-[#2563EB] transition duration-150 cursor-pointer"
+                  className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-medium transition duration-150 cursor-pointer ${
+                    artifactTheme?.primaryBtn || 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
+                  }`}
                 >
                   <svg aria-hidden="true" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-3 w-3">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M7 2.25v6.5m0 0-2.25-2.25M7 8.75l2.25-2.25M2.75 11.5h8.5" />
@@ -1106,7 +1234,7 @@ export default function MessageBubble({
               presentation={message.presentation || null}
               presentationId={presentationId}
               fallbackText={displayContent}
-              onDownloadPresentation={onDownloadPresentation}
+              onMetaResolved={handlePresMetaResolved}
             />
           ) : (
             <MarkdownContent
@@ -1196,10 +1324,18 @@ export default function MessageBubble({
           </div>
         )}
 
-        {/* Subtle Assistant Footer: Timestamp + Hover-Revealed Compact Toolbar */}
+        {/* Subtle Assistant Footer: Timestamp + Hover-Revealed Compact Toolbar (non-artifact messages only so Artifact actions live exclusively in top-right header) */}
         <div className="flex items-center justify-between gap-4 border-t border-[#263449]/50 bg-[#141C29]/65 px-5 py-1.5">
           <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] text-[#94A3B8]/80 select-none">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#3B82F6]/75" />
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                message.feature === 'analysis'
+                  ? 'bg-[#10B981]/85'
+                  : message.feature === 'infographic'
+                    ? 'bg-violet-400/85'
+                    : 'bg-[#3B82F6]/75'
+              }`}
+            />
             <span className="font-medium text-[#94A3B8]">Assistant</span>
             <span aria-hidden="true" className="text-[#263449]">
               ·
@@ -1207,64 +1343,66 @@ export default function MessageBubble({
             <span className="tabular-nums">{timeFormatted}</span>
           </div>
 
-          <div
-            className={`flex items-center gap-1 transition-opacity duration-150 ${
-              copied
-                ? 'opacity-100'
-                : 'max-lg:opacity-100 lg:opacity-0 lg:group-hover/msg:opacity-100 lg:group-focus-within:opacity-100'
-            }`}
-          >
-            {citations.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setSourcesOpen((v) => !v)}
-                title={sourcesOpen ? 'Hide cited sources' : `View ${citations.length} cited sources`}
-                aria-label={sourcesOpen ? 'Hide cited sources' : 'View cited sources'}
-                className={`inline-flex h-6.5 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition duration-150 cursor-pointer ${
-                  sourcesOpen
-                    ? 'border-[#3B82F6]/40 bg-[#3B82F6]/15 text-[#93C5FD]'
-                    : 'border-transparent text-[#94A3B8] hover:border-[#263449] hover:bg-[#1B2432] hover:text-[#E2E8F0]'
-                }`}
-              >
-                <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-3.5 w-3.5">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 3.75h10M3 8h10M3 12.25h6.5" />
-                </svg>
-                <span className="tabular-nums">{citations.length}</span>
-              </button>
-            )}
+          {!isArtifact && (
+            <div
+              className={`flex items-center gap-1 transition-opacity duration-150 ${
+                copied
+                  ? 'opacity-100'
+                  : 'max-lg:opacity-100 lg:opacity-0 lg:group-hover/msg:opacity-100 lg:group-focus-within:opacity-100'
+              }`}
+            >
+              {citations.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSourcesOpen((v) => !v)}
+                  title={sourcesOpen ? 'Hide cited sources' : `View ${citations.length} cited sources`}
+                  aria-label={sourcesOpen ? 'Hide cited sources' : 'View cited sources'}
+                  className={`inline-flex h-6.5 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition duration-150 cursor-pointer ${
+                    sourcesOpen
+                      ? 'border-[#3B82F6]/40 bg-[#3B82F6]/15 text-[#93C5FD]'
+                      : 'border-transparent text-[#94A3B8] hover:border-[#263449] hover:bg-[#1B2432] hover:text-[#E2E8F0]'
+                  }`}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-3.5 w-3.5">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 3.75h10M3 8h10M3 12.25h6.5" />
+                  </svg>
+                  <span className="tabular-nums">{citations.length}</span>
+                </button>
+              )}
 
-            {!isArtifact && imageUrl && (
-              <a
-                href={imageUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Open image in new tab"
-                aria-label="Open image in new tab"
-                className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-md border border-transparent text-[#94A3B8] hover:border-[#263449] hover:bg-[#1B2432] hover:text-white transition duration-150"
-              >
-                <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-3.5 w-3.5">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M6.25 3.25H3.75a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-2.5M9.5 2.75h3.75V6.5M13 3 7.5 8.5" />
-                </svg>
-              </a>
-            )}
+              {imageUrl && (
+                <a
+                  href={imageUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open image in new tab"
+                  aria-label="Open image in new tab"
+                  className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-md border border-transparent text-[#94A3B8] hover:border-[#263449] hover:bg-[#1B2432] hover:text-white transition duration-150"
+                >
+                  <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-3.5 w-3.5">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6.25 3.25H3.75a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-2.5M9.5 2.75h3.75V6.5M13 3 7.5 8.5" />
+                  </svg>
+                </a>
+              )}
 
-            {displayContent && (
-              <button
-                type="button"
-                onClick={copyContent}
-                title={copied ? 'Copied to clipboard' : 'Copy response'}
-                aria-label="Copy response"
-                className={`inline-flex h-6.5 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition duration-150 cursor-pointer ${
-                  copied
-                    ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300'
-                    : 'border-transparent text-[#94A3B8] hover:border-[#263449] hover:bg-[#1B2432] hover:text-[#E2E8F0]'
-                }`}
-              >
-                <CopyFeedbackIcon copied={copied} />
-                {copied && <span>Copied</span>}
-              </button>
-            )}
-          </div>
+              {displayContent && (
+                <button
+                  type="button"
+                  onClick={copyContent}
+                  title={copied ? 'Copied to clipboard' : 'Copy response'}
+                  aria-label="Copy response"
+                  className={`inline-flex h-6.5 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition duration-150 cursor-pointer ${
+                    copied
+                      ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300'
+                      : 'border-transparent text-[#94A3B8] hover:border-[#263449] hover:bg-[#1B2432] hover:text-[#E2E8F0]'
+                  }`}
+                >
+                  <CopyFeedbackIcon copied={copied} />
+                  {copied && <span>Copied</span>}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>
