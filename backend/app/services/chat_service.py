@@ -469,6 +469,28 @@ def ask(
 
             plan = generate_infographic_plan(report_text)
             try:
+                from app.infographic.image_generation import (
+                    generate_illustration,
+                    generate_step_icons,
+                )
+            except Exception as image_import_exc:
+                log.warning(
+                    "Local image generation is unavailable; using built-in theme visuals: %s",
+                    image_import_exc,
+                )
+            else:
+                try:
+                    plan.illustration_data_url = generate_illustration(
+                        plan.title, plan.subtitle, plan.summary, theme=plan.theme
+                    )
+                except Exception as image_exc:
+                    log.warning("Hero artwork unavailable; using local theme visual: %s", image_exc)
+                try:
+                    generate_step_icons(plan, theme=plan.theme)
+                except Exception as image_exc:
+                    log.warning("Step artwork unavailable; using local theme visuals: %s", image_exc)
+
+            try:
                 loop = asyncio.get_event_loop()
                 if loop.is_running():
                     import concurrent.futures

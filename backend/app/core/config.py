@@ -71,7 +71,7 @@ class Settings(BaseSettings):
 
     # Notebook chat policy
     chat_model: str = Field(
-        default="qwen2.5:3b",
+        default="qwen3:4b",
         validation_alias=AliasChoices("CHAT_MODEL", "LSN_CHAT_MODEL"),
     )
     chat_temperature: float = 0.3

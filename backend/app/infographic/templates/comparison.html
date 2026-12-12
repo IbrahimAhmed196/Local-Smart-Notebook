@@ -1,11 +1,17 @@
 {% extends "base.html" %}
-{% from "_macros.html" import refs %}
+{% from "_macros.html" import refs, chapter, evidence, focus_bar, toolbar %}
 {% block content %}
+{{ chapter(vm.story.chapters.side) }}
+{{ focus_bar(vm) }}
+{{ toolbar(vm, ["extremes", "sort"], vm.ui.hint_charts) }}
 <div class="matrix" style="--cols: {{ vm.entries|length }};">
   <div class="m-corner"></div>
   {% for item in vm.entries %}
-  <div class="m-head">
+  <div class="m-head" data-item="{{ item.id }}">
+    {% if item.icon_data_url %}<img class="step-icon comparison-icon" src="{{ item.icon_data_url }}" alt="Illustration for {{ item.title }}" loading="eager">
+    {% else %}<div class="visual-badge visual-comparison" aria-hidden="true"><span>{{ item.visual_symbol }}</span></div>{% endif %}
     <h2>{{ item.title }}{{ refs(item.refs_label) }}</h2>
+    {% if item.highs or item.lows %}<div class="score-badges">{% if item.highs %}<span class="score-badge hi">▲ {{ item.highs }}</span>{% endif %}{% if item.lows %}<span class="score-badge lo">▼ {{ item.lows }}</span>{% endif %}</div>{% endif %}
     {% if item.date_label %}<div class="date-pill">{{ item.date_label }}</div>{% endif %}
     {% if item.description %}<p>{{ item.description }}</p>{% endif %}
   </div>
@@ -14,10 +20,28 @@
   {% for row in vm.matrix %}
   {% set zebra = "z" if loop.index is odd else "" %}
   <div class="m-label {{ zebra }}">{{ row.name }}</div>
+  {% set outer = loop %}
   {% for cell in row.cells %}
-  <div class="m-cell {{ zebra }} {% if cell is none %}missing{% endif %}">{{ cell if cell is not none else "—" }}</div>
+  <div class="m-cell {{ zebra }} {% if cell is none %}missing{% endif %}" data-item="{{ vm.entries[loop.index0].id }}"{% if row.flags[loop.index0] %} data-flag="{{ row.flags[loop.index0] }}"{% endif %}>{{ cell if cell is not none else "—" }}{% if row.flags[loop.index0] %}<i class="flag-mark">{{ "▲" if row.flags[loop.index0] == "high" else "▼" }}</i>{% endif %}</div>
   {% endfor %}
   {% endfor %}
 </div>
+{% if vm.comparison_charts %}
+<section class="comparison-visuals">
+  {{ chapter(vm.story.chapters.stack) }}
+  <div class="charts">
+    {% for chart in vm.comparison_charts %}
+    <article class="chart comparison-chart" data-chart><div class="chart-heading"><span class="chart-kicker">METRIC COMPARISON</span><h3>{{ chart.name }}{% if chart.unit %} <small>({{ chart.unit }})</small>{% endif %}</h3><span class="chart-mark">⇄</span></div>
+      <div class="bars">
+      {% for bar in chart.bars %}
+      <div class="bar-row{% if bar.is_top %} is-top{% endif %}{% if bar.is_low %} is-low{% endif %}" data-item="{{ bar.id }}" data-title="{{ bar.title }}" data-display="{{ bar.display }}" data-value="{{ bar.value }}" data-pct="{{ bar.pct }}" data-rank="{{ bar.rank }}" data-count="{{ bar.count }}" data-orig="{{ bar.orig }}" data-refs="{{ bar.refs|join(',') }}"><div class="bar-label"><span class="bar-rank">{{ "%02d"|format(bar.rank) }}</span>{% if bar.icon_data_url %}<img class="bar-icon" src="{{ bar.icon_data_url }}" alt="" loading="eager">{% else %}<span class="bar-symbol">{{ bar.visual_symbol }}</span>{% endif %}<span>{{ bar.title }}{{ refs(bar.refs_label) }}</span></div><div class="bar-track"><div class="bar-fill" style="width: {{ bar.pct }}%; --w: {{ bar.pct }}%;"><i class="bar-endpoint"></i></div></div><div class="bar-value">{{ bar.display }}</div></div>
+      {% endfor %}
+      </div>
+      <p class="chart-insight">{{ chart.insight.text }}{% if chart.insight.ratio_label %}<span class="spread-pill">{{ chart.insight.ratio_label }}</span>{% endif %}</p>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 {% if vm.matrix %}<p class="note">“—” means the source did not report this value.</p>{% endif %}
 {% endblock %}

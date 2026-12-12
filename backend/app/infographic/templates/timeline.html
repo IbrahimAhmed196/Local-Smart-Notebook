@@ -1,14 +1,32 @@
 {% extends "base.html" %}
-{% from "_macros.html" import refs, chips %}
+{% from "_macros.html" import refs, chips, chapter, evidence, toolbar %}
 {% block content %}
+{{ chapter(vm.story.chapters.unfold) }}
+{% set ruler = vm.story.ruler %}
+{% if ruler %}
+<div class="ruler" aria-label="{{ vm.story.chapters.unfold.title }}">
+  <div class="ruler-head"><span>{{ ruler.start_label }}</span>{% if ruler.span_label %}<span class="ruler-span">{{ ruler.span_label }}</span>{% endif %}<span>{{ ruler.end_label }}</span></div>
+  <div class="ruler-track"><i class="ruler-progress"></i>
+    {% for m in ruler.marks %}<a class="r-mark" href="#step-{{ m.n }}" style="inset-inline-start: {{ m.pct }}%;" data-n="{{ m.n }}" data-pct="{{ m.pct }}" data-title="{{ m.title }}" data-date="{{ m.date_label }}"><span>{{ m.n }}</span></a>{% endfor %}
+  </div>
+</div>
+{% endif %}
+{{ toolbar(vm, ["expand"], vm.ui.hint_cards) }}
 <div class="timeline">
   {% for item in vm.entries %}
-  <div class="t-row t-{{ item.side }}">
-    <article class="t-card">
-      <div class="date-pill {% if not item.date_label %}unknown{% endif %}">{{ item.date_label or "Date not stated" }}</div>
-      <h2>{{ item.title }}{{ refs(item.refs_label) }}</h2>
+  <div class="t-row t-{{ item.side }}" id="step-{{ item.number }}">
+    {% if item.gap_label %}<span class="t-gap">{{ item.gap_label }}</span>{% endif %}
+    <article class="t-card" data-item="{{ item.id }}">
+      <div class="timeline-card-top">
+        {% if item.icon_data_url %}<img class="step-icon timeline-icon" src="{{ item.icon_data_url }}" alt="Illustration for {{ item.title }}" loading="eager">
+        {% else %}<div class="visual-badge visual-timeline" aria-hidden="true"><span>{{ item.visual_symbol }}</span></div>{% endif %}
+        <div class="timeline-card-heading"><span class="timeline-sequence">MILESTONE {{ "%02d"|format(item.number) }}</span>
+        <div class="date-pill {% if not item.date_label %}unknown{% endif %}">{{ item.date_label or "Date not stated" }}</div>
+        <h2>{{ item.title }}{{ refs(item.refs_label) }}</h2></div>
+      </div>
       {% if item.description %}<p>{{ item.description }}</p>{% endif %}
       {{ chips(item.metrics) }}
+      {{ evidence(item, vm) }}
     </article>
     <div class="t-dot"></div>
   </div>

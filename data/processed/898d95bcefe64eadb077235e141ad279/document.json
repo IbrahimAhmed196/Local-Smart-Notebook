@@ -1,0 +1,384 @@
+{
+  "schema_name": "DoclingDocument",
+  "version": "1.13.0",
+  "name": "898d95bcefe64eadb077235e141ad279",
+  "origin": {
+    "mimetype": "text/markdown",
+    "binary_hash": 17261484442592556606,
+    "filename": "898d95bcefe64eadb077235e141ad279.md"
+  },
+  "furniture": {
+    "self_ref": "#/furniture",
+    "children": [],
+    "content_layer": "furniture",
+    "name": "_root_",
+    "label": "unspecified"
+  },
+  "body": {
+    "self_ref": "#/body",
+    "children": [
+      {
+        "$ref": "#/texts/0"
+      },
+      {
+        "$ref": "#/texts/1"
+      },
+      {
+        "$ref": "#/texts/2"
+      },
+      {
+        "$ref": "#/texts/3"
+      },
+      {
+        "$ref": "#/texts/4"
+      },
+      {
+        "$ref": "#/texts/5"
+      },
+      {
+        "$ref": "#/texts/6"
+      },
+      {
+        "$ref": "#/texts/7"
+      },
+      {
+        "$ref": "#/texts/8"
+      },
+      {
+        "$ref": "#/texts/9"
+      },
+      {
+        "$ref": "#/texts/10"
+      },
+      {
+        "$ref": "#/texts/11"
+      },
+      {
+        "$ref": "#/texts/12"
+      },
+      {
+        "$ref": "#/texts/13"
+      },
+      {
+        "$ref": "#/texts/14"
+      },
+      {
+        "$ref": "#/texts/15"
+      },
+      {
+        "$ref": "#/texts/16"
+      },
+      {
+        "$ref": "#/texts/17"
+      },
+      {
+        "$ref": "#/texts/18"
+      },
+      {
+        "$ref": "#/texts/19"
+      },
+      {
+        "$ref": "#/texts/20"
+      },
+      {
+        "$ref": "#/texts/21"
+      },
+      {
+        "$ref": "#/texts/22"
+      }
+    ],
+    "content_layer": "body",
+    "name": "_root_",
+    "label": "unspecified"
+  },
+  "groups": [],
+  "texts": [
+    {
+      "self_ref": "#/texts/0",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "title",
+      "prov": [],
+      "orig": "The Renewable Energy Revolution: How the World Is Changing Its Power Supply",
+      "text": "The Renewable Energy Revolution: How the World Is Changing Its Power Supply"
+    },
+    {
+      "self_ref": "#/texts/1",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "The world is gradually moving away from fossil fuels toward renewable energy. Solar panels, wind turbines, and hydropower systems are becoming increasingly important sources of electricity. Falling technology costs and growing demand for cleaner energy are accelerating this transition.",
+      "text": "The world is gradually moving away from fossil fuels toward renewable energy. Solar panels, wind turbines, and hydropower systems are becoming increasingly important sources of electricity. Falling technology costs and growing demand for cleaner energy are accelerating this transition."
+    },
+    {
+      "self_ref": "#/texts/2",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "section_header",
+      "prov": [],
+      "orig": "Global Renewable Electricity Capacity",
+      "text": "Global Renewable Electricity Capacity",
+      "level": 1
+    },
+    {
+      "self_ref": "#/texts/3",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "At the end of 2023, global renewable power capacity reached approximately 3,870 gigawatts (GW).",
+      "text": "At the end of 2023, global renewable power capacity reached approximately 3,870 gigawatts (GW)."
+    },
+    {
+      "self_ref": "#/texts/4",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "In 2023, the world added approximately 473 GW of renewable power capacity, representing a 36% increase compared with the capacity added in 2022.",
+      "text": "In 2023, the world added approximately 473 GW of renewable power capacity, representing a 36% increase compared with the capacity added in 2022."
+    },
+    {
+      "self_ref": "#/texts/5",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Solar energy accounted for approximately 346 GW of new capacity in 2023, while wind power contributed approximately 117 GW.",
+      "text": "Solar energy accounted for approximately 346 GW of new capacity in 2023, while wind power contributed approximately 117 GW."
+    },
+    {
+      "self_ref": "#/texts/6",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "section_header",
+      "prov": [],
+      "orig": "The Growth of Solar Energy",
+      "text": "The Growth of Solar Energy",
+      "level": 1
+    },
+    {
+      "self_ref": "#/texts/7",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Solar power has become one of the fastest-growing sources of electricity.",
+      "text": "Solar power has become one of the fastest-growing sources of electricity."
+    },
+    {
+      "self_ref": "#/texts/8",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "In 2023, solar energy represented approximately 73% of the total renewable power capacity added worldwide.",
+      "text": "In 2023, solar energy represented approximately 73% of the total renewable power capacity added worldwide."
+    },
+    {
+      "self_ref": "#/texts/9",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "The rapid expansion of solar panels has been supported by lower manufacturing costs, improved efficiency, and government incentives.",
+      "text": "The rapid expansion of solar panels has been supported by lower manufacturing costs, improved efficiency, and government incentives."
+    },
+    {
+      "self_ref": "#/texts/10",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "section_header",
+      "prov": [],
+      "orig": "The Role of Wind Power",
+      "text": "The Role of Wind Power",
+      "level": 1
+    },
+    {
+      "self_ref": "#/texts/11",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Wind energy remains another major contributor to renewable electricity.",
+      "text": "Wind energy remains another major contributor to renewable electricity."
+    },
+    {
+      "self_ref": "#/texts/12",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Approximately 117 GW of new wind power capacity was installed globally in 2023.",
+      "text": "Approximately 117 GW of new wind power capacity was installed globally in 2023."
+    },
+    {
+      "self_ref": "#/texts/13",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Wind farms can generate electricity on land and offshore, although their output depends on wind conditions and suitable locations.",
+      "text": "Wind farms can generate electricity on land and offshore, although their output depends on wind conditions and suitable locations."
+    },
+    {
+      "self_ref": "#/texts/14",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "section_header",
+      "prov": [],
+      "orig": "Investment in the Energy Transition",
+      "text": "Investment in the Energy Transition",
+      "level": 1
+    },
+    {
+      "self_ref": "#/texts/15",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Global investment in clean energy technologies reached approximately $1.8 trillion in 2023, according to the International Energy Agency.",
+      "text": "Global investment in clean energy technologies reached approximately $1.8 trillion in 2023, according to the International Energy Agency."
+    },
+    {
+      "self_ref": "#/texts/16",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "This investment included renewable electricity, electric vehicles, energy storage, electricity grids, and other clean energy technologies.",
+      "text": "This investment included renewable electricity, electric vehicles, energy storage, electricity grids, and other clean energy technologies."
+    },
+    {
+      "self_ref": "#/texts/17",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Investment is essential because renewable power requires not only generation equipment but also transmission networks, storage systems, and infrastructure.",
+      "text": "Investment is essential because renewable power requires not only generation equipment but also transmission networks, storage systems, and infrastructure."
+    },
+    {
+      "self_ref": "#/texts/18",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "section_header",
+      "prov": [],
+      "orig": "The Main Challenges",
+      "text": "The Main Challenges",
+      "level": 1
+    },
+    {
+      "self_ref": "#/texts/19",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Renewable energy production can vary with weather and time of day. Electricity grids therefore need better storage, flexible generation, and improved transmission infrastructure.",
+      "text": "Renewable energy production can vary with weather and time of day. Electricity grids therefore need better storage, flexible generation, and improved transmission infrastructure."
+    },
+    {
+      "self_ref": "#/texts/20",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "The transition also requires investment, suitable land, reliable supply chains, and responsible management of materials used in solar panels, wind turbines, and batteries.",
+      "text": "The transition also requires investment, suitable land, reliable supply chains, and responsible management of materials used in solar panels, wind turbines, and batteries."
+    },
+    {
+      "self_ref": "#/texts/21",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "section_header",
+      "prov": [],
+      "orig": "Key Takeaway",
+      "text": "Key Takeaway",
+      "level": 1
+    },
+    {
+      "self_ref": "#/texts/22",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Renewable energy is expanding rapidly, with solar power leading new capacity additions. However, achieving a reliable and cleaner energy system requires more than installing renewable generators: it also requires investment in electricity grids, storage, and supporting infrastructure.",
+      "text": "Renewable energy is expanding rapidly, with solar power leading new capacity additions. However, achieving a reliable and cleaner energy system requires more than installing renewable generators: it also requires investment in electricity grids, storage, and supporting infrastructure."
+    }
+  ],
+  "pictures": [],
+  "tables": [],
+  "key_value_items": [],
+  "form_items": [],
+  "pages": {}
+}

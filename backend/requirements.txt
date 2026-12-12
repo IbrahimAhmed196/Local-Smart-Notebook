@@ -141,3 +141,9 @@ docling
 sentence-transformers
 numpy
 einops
+diffusers
+accelerate
+pillow
+pymupdf
+pytesseract
+

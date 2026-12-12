@@ -1,42 +1,83 @@
+{% from "_macros.html" import chapter %}
 <!DOCTYPE html>
 <html lang="{{ vm.lang }}" dir="{{ vm.dir }}">
+
 <head>
-<meta charset="utf-8">
-<title>{{ vm.title }}</title>
-<style>{{ css }}</style>
+  <meta charset="utf-8">
+  <title>{{ vm.title }}</title>
+  <style>{{ css }}</style>
 </head>
-<body>
-<div id="infographic" class="kind-{{ vm.kind }}" style="--width: {{ vm.width }}px;">
 
-  <header class="banner">
-    <span class="badge">{{ vm.kind_label }}</span>
-    <h1>{{ vm.title }}</h1>
-    {% if vm.subtitle %}<p class="subtitle">{{ vm.subtitle }}</p>{% endif %}
-  </header>
+<body class="{{ 'is-interactive' if vm.interactive else 'is-static' }}">
+  {% if vm.interactive %}<div id="read-progress" aria-hidden="true"></div>{% endif %}
+  <div id="infographic" data-theme="{{ vm.theme.name }}" class="kind-{{ vm.kind }}{{ ' is-compact' if vm.compact }}" style="--width: {{ vm.width }}px; {{ vm.theme.css_vars }}">
 
-  {% if vm.summary %}
-  <section class="summary">{{ vm.summary }}</section>
-  {% endif %}
+    {% block hero %}
+    <header class="banner{{ ' has-hero-art' if vm.illustration_data_url }}">
+      {% if vm.illustration_data_url %}
+      <img class="hero-bg-image" src="{{ vm.illustration_data_url }}" alt="Illustration for {{ vm.title }}">
+      {% endif %}
+      <div class="hero-copy">
+        <span class="badge"><span class="badge-dot"></span>{{ vm.kind_label }} <span class="badge-divider">/</span>
+          VISUAL BRIEF</span>
+        <h1>{{ vm.title }}</h1>
+        {% if vm.subtitle %}<p class="subtitle">{{ vm.subtitle }}</p>{% endif %}
+        <div class="hero-rule"></div>
+        <p class="hero-kicker">KEY IDEAS · EVIDENCE-LED · AT A GLANCE</p>
+      </div>
+      {% if not vm.illustration_data_url %}
+      <div class="hero-art-wrap hero-art-placeholder hero-art-{{ vm.kind }}" aria-hidden="true">
+        <span class="art-orbit orbit-one"></span><span class="art-orbit orbit-two"></span>
+        <span class="art-core">{{ vm.hero_symbol }}</span>
+        <span class="art-node node-one"></span><span class="art-node node-two"></span><span
+          class="art-node node-three"></span>
+        {% if vm.kind == "timeline" %}<span class="hero-mini-timeline"><i></i><i></i><i></i><i></i></span>{% endif %}
+        {% if vm.kind == "comparison" %}<span class="hero-mini-compare"><i></i><i></i><i></i></span>{% endif %}
+        {% if vm.kind == "statistics" %}<span class="hero-mini-bars"><i></i><i></i><i></i><i></i></span>{% endif %}
+        {% if vm.kind == "process" %}<span class="hero-mini-process"><i>1</i><b></b><i>2</i><b></b><i>3</i></span>{%
+        endif %}
+      </div>
+      {% endif %}
+    </header>
+    {% endblock %}
 
-  <main>
-  {% block content %}{% endblock %}
-  </main>
+    {% if vm.summary and vm.kind != "summary" %}
+    <section class="summary"><span class="summary-label">THE BIG PICTURE</span>
+      <p>{{ vm.summary }}</p>
+    </section>
+    {% endif %}
 
-  {% if vm.source_groups %}
-  <footer class="sources">
-    <h3>Sources</h3>
-    <ul>
-      {% for g in vm.source_groups %}
-      <li>
-        <span class="src-nums">[{{ g.numbers_label }}]</span>
-        <span class="src-label">{{ g.label }}{% if g.page %} · p. {{ g.page }}{% endif %}</span>
-      </li>
+    {# The statistics layout already opens with KPI cards showing the same figures. #}
+    {% if vm.highlights and vm.kind not in ("statistics", "summary") %}
+    <section class="highlight-strip" aria-label="Key facts">
+      {% for h in vm.highlights %}
+      <article class="highlight-item tone-{{ h.tone }}">
+        <div class="highlight-top">
+          <div class="highlight-head">
+            <span class="highlight-index">0{{ loop.index }}</span>
+            <span class="highlight-sep">|</span>
+            <strong class="highlight-value">{{ h.value }}</strong>
+          </div>
+          {% if h.icon %}<span class="highlight-ico" aria-hidden="true">{{ h.icon }}</span>{% endif %}
+        </div>
+        <span class="highlight-name">{{ h.label }}</span>
+        {% if h.insight %}<span class="highlight-insight">{{ h.insight }}</span>{% elif h.refs_label %}<span
+          class="highlight-refs">{{ h.refs_label }}</span>{% endif %}
+      </article>
       {% endfor %}
-    </ul>
-  </footer>
-  {% endif %}
+    </section>
+    {% endif %}
 
-  <div class="brand">Local Smart Notebook</div>
-</div>
+    <main>
+      {% block content %}{% endblock %}
+    </main>
+
+    <div class="brand">Local Smart Notebook</div>
+  </div>
+  {% if vm.interactive %}
+  <script type="application/json" id="plan-data">{{ vm.client|tojson }}</script>
+  <script>{{ js }}</script>
+  {% endif %}
 </body>
+
 </html>

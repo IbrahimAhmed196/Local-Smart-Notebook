@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% from "_macros.html" import refs, evidence, toolbar %}
+
+{% block hero %}
+<header class="poster-hero">
+  <span class="doodle d-star" aria-hidden="true">✦</span><span class="doodle d-plus" aria-hidden="true">+</span><span class="doodle d-ring" aria-hidden="true"></span>
+  <div class="ph-copy">
+    <span class="ph-tag">{{ vm.kind_label }}</span>
+    <h1><span>{{ vm.title }}</span></h1>
+    {% if vm.subtitle %}<p class="ph-sub">{{ vm.subtitle }}</p>{% endif %}
+  </div>
+  <div class="ph-art" aria-hidden="true">
+    <span class="ph-orbit"></span>
+    <div class="ph-badge">{% if vm.illustration_data_url %}<img src="{{ vm.illustration_data_url }}" alt="">{% else %}{{ vm.sum_hero_icon }}{% endif %}</div>
+    <i class="ph-dot ph-d1"></i><i class="ph-dot ph-d2"></i><i class="ph-dot ph-d3"></i>
+  </div>
+</header>
+{% endblock %}
+
+{% block content %}
+{% set t = vm.sum_t %}
+
+{% if vm.summary %}
+<section class="sticky">
+  <span class="tape" aria-hidden="true"></span>
+  <span class="sticky-label">{{ t.tldr }}</span>
+  <p>{{ vm.summary }}</p>
+</section>
+{% endif %}
+
+{% if vm.sum_stats %}
+<h2 class="ribbon"><span>{{ t.numbers }}</span></h2>
+<section class="stat-row" style="--n: {{ vm.sum_stats|length }};">
+  {% for s in vm.sum_stats %}
+  <article class="stat-tile">
+    <div class="st-art">
+      {% if s.pct is not none %}
+      <svg class="donut" viewBox="0 0 100 100" aria-hidden="true"><circle class="d-track" cx="50" cy="50" r="38"/><circle class="d-arc" cx="50" cy="50" r="38" pathLength="100" stroke-dasharray="{{ s.pct }} 100" transform="rotate(-90 50 50)"/><text x="50" y="58" text-anchor="middle" class="d-text">{{ s.value }}</text></svg>
+      {% else %}<div class="st-icon">{{ s.icon }}</div>{% endif %}
+    </div>
+    {% if s.pct is none %}<strong class="stat-value{% if s.value|length > 8 %} is-long{% endif %}">{{ s.value }}</strong>{% endif %}
+    <span class="stat-label">{{ s.label }}</span>
+    {% if s.sub %}<small class="stat-sub">{{ s.sub }}</small>{% endif %}
+  </article>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if vm.sum_points %}
+<h2 class="ribbon alt"><span>{{ t.points }}</span></h2>
+{{ toolbar(vm, ["expand"], t.more_btn) }}
+<section class="stations n{{ vm.sum_points|length }}">
+  {% for p in vm.sum_points %}
+  <article class="station key-card" id="step-{{ p.number }}" data-item="{{ p.id }}">
+    <span class="st-badge">{{ p.number }}</span>
+    <div class="st-bubble">{% if p.icon_data_url %}<img src="{{ p.icon_data_url }}" alt="">{% else %}{{ p.icon }}{% endif %}</div>
+    <div class="st-body">
+      <h3>{{ p.title }}{{ refs(p.refs_label) }}</h3>
+      <div class="st-tags">
+        {% if p.date_label %}<span class="tag">{{ p.date_label }}</span>{% endif %}
+        {% if vm.base_kind == "process" and p.step_label %}<span class="tag tag-role role-{{ p.role }}">{{ p.step_label }}</span>{% endif %}
+        {% if vm.base_kind == "timeline" and p.gap_label %}<span class="tag tag-gap">{{ p.gap_label }}</span>{% endif %}
+      </div>
+      {% if p.short %}<p>{{ p.short }}</p>{% endif %}
+      {% if p.chip %}<div class="st-chip"><b>{{ p.chip.display }}</b><span>{{ p.chip.name }}</span></div>{% endif %}
+      {{ evidence(p, vm) }}
+    </div>
+  </article>
+  {% endfor %}
+</section>
+{% if vm.sum_more %}<p class="sum-more">{{ t.more.format(n=vm.sum_more) }}</p>{% endif %}
+{% endif %}
+
+{% if vm.story.journey|length > 1 %}
+<h2 class="ribbon"><span>{{ t.flow_process }}</span></h2>
+<ol class="journey chevrons">
+  {% for s in vm.story.journey %}<li class="j-seg role-{{ s.role }}" data-step="{{ s.n }}" title="{{ s.title }}"><b>{{ s.n }}</b><span>{{ s.title }}</span></li>{% endfor %}
+</ol>
+{% elif vm.story.ruler %}
+{% set ruler = vm.story.ruler %}
+<h2 class="ribbon"><span>{{ t.flow_timeline }}</span></h2>
+<div class="ruler road">
+  <div class="ruler-head"><span>{{ ruler.start_label }}</span>{% if ruler.span_label %}<span class="ruler-span">{{ ruler.span_label }}</span>{% endif %}<span>{{ ruler.end_label }}</span></div>
+  <div class="ruler-track"><i class="ruler-progress"></i>
+    {% for m in ruler.marks %}<a class="r-mark" href="#step-{{ m.n }}" style="inset-inline-start: {{ m.pct }}%;" data-n="{{ m.n }}" data-pct="{{ m.pct }}" data-title="{{ m.title }}" data-date="{{ m.date_label }}"><span>{{ m.n }}</span></a>{% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% if vm.sum_charts %}
+<h2 class="ribbon alt"><span>{{ t.glance }}</span></h2>
+<section class="charts sum-charts">
+  {% for chart in vm.sum_charts %}
+  <div class="chart glance" data-chart>
+    <h3 class="glance-title">{{ chart.name }}{% if chart.unit %} <small>({{ chart.unit }})</small>{% endif %}</h3>
+    <div class="bars">
+    {% for bar in chart.bars %}
+    <div class="bar-row{% if bar.is_top %} is-top{% endif %}{% if bar.is_low %} is-low{% endif %}" data-item="{{ bar.id }}" data-title="{{ bar.title }}" data-display="{{ bar.display }}" data-value="{{ bar.value }}" data-pct="{{ bar.pct }}" data-rank="{{ bar.rank }}" data-count="{{ bar.count }}" data-orig="{{ bar.orig }}" data-refs="{{ bar.refs|join(',') }}">
+      <div class="bar-label"><span class="bar-rank">{{ bar.rank }}</span><span>{{ bar.title }}{{ refs(bar.refs_label) }}</span></div>
+      <div class="bar-track"><div class="bar-fill" style="width: {{ bar.pct }}%; --w: {{ bar.pct }}%;"></div></div>
+      <div class="bar-value">{{ bar.display }}</div>
+    </div>
+    {% endfor %}
+    </div>
+    <p class="chart-insight">{{ chart.insight.text }}{% if chart.insight.ratio_label %}<span class="spread-pill">{{ chart.insight.ratio_label }}</span>{% endif %}</p>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if vm.sum_bottom %}
+<section class="bottomline">
+  <div class="bl-icon">{{ vm.sum_bottom_icon }}</div>
+  <h2>{{ t.bottom }}</h2>
+  <ol>{% for line in vm.sum_bottom %}<li><span>{{ loop.index }}</span><p>{{ line }}</p></li>{% endfor %}</ol>
+</section>
+{% endif %}
+{% endblock %}
+

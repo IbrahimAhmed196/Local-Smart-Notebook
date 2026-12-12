@@ -1,10 +1,13 @@
+"""End-to-end infographic plan generation from text or any supported document."""
 
+from pathlib import Path
 
 from pydantic import ValidationError
 
 from app.infographic.analysis import analyze_report
-from app.infographic.schema import InfographicPlan
 from app.infographic.data_validation import validate_infographic_data
+from app.infographic.ingestion import extract_text_from_file
+from app.infographic.schema import InfographicPlan
 
 
 def generate_infographic_plan(report: str) -> InfographicPlan:
@@ -30,3 +33,9 @@ def generate_infographic_plan(report: str) -> InfographicPlan:
         raise ValueError(f"Data verification failed:\n{details}")
 
     return plan
+
+
+def generate_infographic_plan_from_file(file_path: str | Path) -> InfographicPlan:
+    """Extract text from PDF, DOCX, CSV, XLSX, PPTX, TXT, MD, HTML, or image and generate a plan."""
+    report_text = extract_text_from_file(file_path)
+    return generate_infographic_plan(report_text)
