@@ -764,38 +764,25 @@ export default function App() {
       ])
       shown = true
 
-      // 1) INFOGRAPHIC MODE (generated & saved into the database for THIS chat)
+      // 1) INFOGRAPHIC MODE (connected directly to POST /api/infographic/generate-image)
       if (mode === 'infographic') {
         const targetDoc = allDocs.find((d) => d.id === singleFileId) || null
-        const res = await api.askAi(
-          conv.id,
-          text,
-          'infographic',
-          targetDoc ? targetDoc.id : null
-        )
-        await loadInfographics(conv.id)
-
-        setMessages((m) =>
-          m
-            .map((x) =>
-              x.id === tempId
-                ? { ...res.user_message, feature: 'infographic' }
-                : x
+        await api.generateInfographicImage(text, {
+          conversationId: conv.id,
+          documentId: targetDoc ? targetDoc.id : null,
+        })
+        const [updatedMessages] = await Promise.all([
+          api.listMessages(conv.id),
+          loadInfographics(conv.id),
+        ])
+        const normalized = Array.isArray(updatedMessages)
+          ? updatedMessages.map((msg) =>
+              msg.sender !== 'user' && msg.feature === 'infographic' && targetDoc?.filename && !msg.source_filename
+                ? { ...msg, source_filename: targetDoc.filename }
+                : msg
             )
-            .concat(
-              res.assistant_message
-                ? [
-                  {
-                    ...res.assistant_message,
-                    feature: 'infographic',
-                    source_filename: targetDoc?.filename || res.sources?.[0] || null,
-                  },
-                ]
-                : []
-            )
-        )
-
-        if (res.error) setChatError(res.error)
+          : []
+        setMessages(normalized)
         return true
       }
 

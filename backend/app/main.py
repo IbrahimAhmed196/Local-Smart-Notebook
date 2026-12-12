@@ -39,7 +39,14 @@ app.add_middleware(
     allow_origins=list(settings.cors_origins),
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition"],
+    expose_headers=[
+        "Content-Disposition",
+        "X-Total-Count",
+        "X-Infographic-Id",
+        "X-User-Message-Id",
+        "X-Assistant-Message-Id",
+        "X-Artifact-Url",
+    ],
 )
 app.include_router(infographic_router)
 app.include_router(artifacts.router)

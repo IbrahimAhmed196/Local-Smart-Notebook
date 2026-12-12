@@ -274,20 +274,38 @@ export async function renderInfographic(plan, { format = 'png', scale = 2.0 } = 
   return res.blob()
 }
 
-export async function generateInfographicImage(fileOrText, { format = 'png', scale = 2.0 } = {}) {
+export async function generateInfographicImage(
+  fileOrText,
+  {
+    format = 'png',
+    scale = 1.25,
+    conversationId = null,
+    documentId = null,
+    withIllustration = true,
+    withStepIcons = true,
+    layout = 'auto',
+    compact = false,
+  } = {}
+) {
   const form = new FormData()
-  const file =
-    fileOrText instanceof File
-      ? fileOrText
-      : new File(
-          [fileOrText instanceof Blob ? fileOrText : new Blob([String(fileOrText)], { type: 'text/plain' })],
-          'report.txt',
-          { type: 'text/plain' }
-        )
-  form.append('file', file)
+  if (fileOrText instanceof File || fileOrText instanceof Blob) {
+    const file =
+      fileOrText instanceof File
+        ? fileOrText
+        : new File([fileOrText], 'report.txt', { type: fileOrText.type || 'text/plain' })
+    form.append('file', file)
+  } else if (fileOrText != null) {
+    form.append('report', String(fileOrText))
+  }
   const q = new URLSearchParams()
   if (format) q.set('format', format)
   if (scale) q.set('scale', String(scale))
+  if (conversationId != null) q.set('conversation_id', String(conversationId))
+  if (documentId != null) q.set('document_id', String(documentId))
+  if (withIllustration != null) q.set('with_illustration', String(Boolean(withIllustration)))
+  if (withStepIcons != null) q.set('with_step_icons', String(Boolean(withStepIcons)))
+  if (layout) q.set('layout', layout)
+  if (compact) q.set('compact', 'true')
   const res = await request(`/api/infographic/generate-image?${q}`, {
     method: 'POST',
     form,
