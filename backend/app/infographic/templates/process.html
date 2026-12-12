@@ -1,16 +1,37 @@
 {% extends "base.html" %}
-{% from "_macros.html" import refs, chips, arrow %}
+{% from "_macros.html" import refs, chips, arrow, chapter, evidence, toolbar %}
 {% block content %}
+{{ chapter(vm.story.chapters.steps) }}
+{% if vm.story.journey|length > 1 %}
+<ol class="journey" aria-label="{{ vm.story.chapters.steps.title }}">
+  {% for s in vm.story.journey %}<li class="j-seg role-{{ s.role }}" data-step="{{ s.n }}" title="{{ s.title }}"><b>{{ s.n }}</b><span>{{ s.title }}</span></li>{% endfor %}
+</ol>
+{% endif %}
+{{ toolbar(vm, ["stepper"], vm.ui.hint_steps) }}
 <div class="process">
   {% for row in vm.rows %}
   <div class="p-row" style="--cols: {{ vm.cols }};">
     {% for item in row %}
-    <article class="p-card">
-      <div class="p-num">{{ item.number }}</div>
-      <h2>{{ item.title }}{{ refs(item.refs_label) }}</h2>
-      {% if item.date_label %}<div class="date-pill">{{ item.date_label }}</div>{% endif %}
-      {% if item.description %}<p>{{ item.description }}</p>{% endif %}
-      {{ chips(item.metrics) }}
+    <article class="p-card" data-step="{{ item.number }}" data-item="{{ item.id }}">
+      <div class="p-card-head">
+        <span class="p-num-inline">{{ item.number }}</span>
+        <span class="p-head-title">{{ item.title }}{{ refs(item.refs_label) }}</span>
+      </div>
+      {% if item.icon_data_url %}
+        <div class="p-media"><img class="step-icon step-banner" src="{{ item.icon_data_url }}" alt="Illustration for {{ item.title }}" loading="eager"></div>
+      {% else %}
+        <div class="visual-badge visual-process" aria-hidden="true"><span>{{ item.visual_symbol }}</span></div>
+      {% endif %}
+      <div class="p-body">
+        <span class="role-pill role-{{ item.role }}">{{ item.step_label }}</span>
+        <h2>{{ item.title }}{{ refs(item.refs_label) }}</h2>
+        {% if item.date_label %}<div class="date-pill">{{ item.date_label }}</div>{% endif %}
+        {% if item.description %}<p>{{ item.description }}</p>{% endif %}
+      </div>
+      <div class="p-metrics-wrap">
+        {{ chips(item.metrics) }}
+      </div>
+      {{ evidence(item, vm) }}
     </article>
     {% if not loop.last %}<div class="p-arrow">{{ arrow() }}</div>{% endif %}
     {% endfor %}
@@ -18,4 +39,30 @@
   {% if not loop.last %}<div class="p-down">{{ arrow("down") }}</div>{% endif %}
   {% endfor %}
 </div>
+
+{% if vm.glance_comparison %}
+<section class="glance-card" aria-label="{{ vm.glance_comparison.title }}">
+  <h3 class="glance-heading">{{ vm.glance_comparison.title }}</h3>
+  <div class="glance-table" style="--extra-cols: {{ vm.glance_comparison.extra_headers|length }};">
+    <div class="glance-row glance-head">
+      <span>{{ vm.glance_comparison.item_header }}</span>
+      <span>{{ vm.glance_comparison.primary_name }}</span>
+      {% for eh in vm.glance_comparison.extra_headers %}<span class="glance-num">{{ eh }}</span>{% endfor %}
+    </div>
+    {% for r in vm.glance_comparison.rows %}
+    <div class="glance-row" data-item="{{ r.id }}">
+      <div class="glance-item-cell">
+        <span class="glance-ico" aria-hidden="true">{{ r.icon }}</span>
+        <span class="glance-name">{{ r.title }}{{ refs(r.refs_label) }}</span>
+      </div>
+      <div class="glance-bar-cell">
+        <div class="glance-track"><div class="glance-fill" style="width: {{ r.pct }}%; background: {{ r.bar_color }};"></div></div>
+        <strong class="glance-pct">{{ r.primary_display }}</strong>
+      </div>
+      {% for ex in r.extras %}<span class="glance-num">{{ ex }}</span>{% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 {% endblock %}

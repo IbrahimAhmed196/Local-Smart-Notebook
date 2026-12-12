@@ -13,3 +13,58 @@
 {% endmacro %}
 
 {% macro arrow(direction="right") %}<svg class="arrow arrow-{{ direction }}" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>{% endmacro %}
+
+
+{# ---------------- storytelling + interaction pieces ---------------- #}
+{% macro chapter(ch) %}
+{% if ch %}
+<div class="chapter">
+  <span class="chapter-no">{{ ch.eyebrow }}</span>
+  <div class="chapter-text"><h2 class="chapter-title">{{ ch.title }}</h2>{% if ch.blurb %}<p class="chapter-blurb">{{ ch.blurb }}</p>{% endif %}</div>
+</div>
+{% endif %}
+{% endmacro %}
+
+{# Source excerpts behind an item; only rendered for interactive HTML, shown when the card is opened. #}
+{% macro evidence(item, vm) %}
+{% if vm.interactive and item.evidence %}
+<div class="evidence">
+  <span class="evidence-title">{{ vm.ui.evidence }}</span>
+  {% for e in item.evidence %}
+  <blockquote><span class="ev-ref">[{{ e.n }}]</span> {{ e.excerpt }}<cite>{{ e.label }}{% if e.page %} · {{ vm.ui.page.format(p=e.page) }}{% endif %}</cite></blockquote>
+  {% endfor %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro focus_bar(vm) %}
+{% if vm.interactive %}
+<div class="focus-bar" role="group" aria-label="{{ vm.ui.focus }}">
+  <span class="focus-label">{{ vm.ui.focus }}</span>
+  <button type="button" class="chip-btn is-on" data-focus="">{{ vm.ui.all }}</button>
+  {% for e in vm.entries %}<button type="button" class="chip-btn" data-focus="{{ e.id }}">{{ e.title }}</button>{% endfor %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro toolbar(vm, buttons, hint="") %}
+{% if vm.interactive %}
+<div class="toolbar" role="toolbar">
+  {% if hint %}<span class="toolbar-hint">{{ hint }}</span>{% endif %}
+  <span class="toolbar-spacer"></span>
+  {% for b in buttons %}
+    {% if b == "sort" %}<button type="button" class="tool-btn" data-action="sort" aria-pressed="false"><span data-on>{{ vm.ui.original }}</span><span data-off>{{ vm.ui.ranked }}</span></button>
+    {% elif b == "extremes" %}<button type="button" class="tool-btn is-on" data-action="extremes" aria-pressed="true">▲▼ {{ vm.ui.extremes }}</button>
+    {% elif b == "expand" %}<button type="button" class="tool-btn" data-action="expand"><span data-off>{{ vm.ui.expand }}</span><span data-on>{{ vm.ui.collapse }}</span></button>
+    {% elif b == "stepper" %}
+      <button type="button" class="tool-btn" data-action="prev" aria-label="{{ vm.ui.prev }}">◀</button>
+      <span class="step-counter" data-step-counter></span>
+      <button type="button" class="tool-btn" data-action="next" aria-label="{{ vm.ui.next }}">▶</button>
+      <button type="button" class="tool-btn tool-primary" data-action="play"><span data-off>▶ {{ vm.ui.play }}</span><span data-on>❚❚ {{ vm.ui.pause }}</span></button>
+    {% endif %}
+  {% endfor %}
+  <button type="button" class="tool-btn" data-action="replay">↺ {{ vm.ui.replay }}</button>
+  <button type="button" class="tool-btn" data-action="reset">{{ vm.ui.reset }}</button>
+</div>
+{% endif %}
+{% endmacro %}

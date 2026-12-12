@@ -1,3 +1,4 @@
+
 """FastAPI endpoints for infographic validation, generation, and rendering."""
 
 from datetime import datetime
@@ -12,6 +13,11 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_owned_notebook
 from app.database.database import get_db
 from app.database.models import Infographic, Notebook, User
+from app.infographic.ingestion import (
+    MissingDependencyError,
+    UnsupportedFileTypeError,
+    extract_text_from_bytes,
+)
 from app.infographic.pipeline import generate_infographic_plan
 from app.infographic.rendering import (
     RenderingError,
@@ -37,17 +43,11 @@ def validate_infographic(plan: InfographicPlan):
 
 
 async def _read_text_report(file: UploadFile) -> str:
-    """Read a UTF-8 .txt upload and return its non-empty text."""
+    """Read any supported upload (TXT, MD, PDF, DOCX, CSV, XLSX, PPTX, HTML, JSON, image) and return text."""
     if not file.filename:
         raise HTTPException(
             status_code=400,
             detail="No filename was provided.",
-        )
-
-    if not file.filename.lower().endswith(".txt"):
-        raise HTTPException(
-            status_code=415,
-            detail="Currently, only .txt reports are supported.",
         )
 
     content = await file.read()
@@ -59,20 +59,22 @@ async def _read_text_report(file: UploadFile) -> str:
         )
 
     try:
-        report = content.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
+        return extract_text_from_bytes(content, file.filename)
+    except UnsupportedFileTypeError as exc:
         raise HTTPException(
-            status_code=400,
-            detail="The report must be a valid UTF-8 text file.",
+            status_code=415,
+            detail=str(exc),
         ) from exc
-
-    if not report.strip():
+    except MissingDependencyError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
         raise HTTPException(
             status_code=400,
-            detail="The report contains no readable text.",
-        )
-
-    return report
+            detail=str(exc),
+        ) from exc
 
 
 async def _extract_report_text(
@@ -100,12 +102,20 @@ async def _render_response(
     plan: InfographicPlan,
     output_format: str,
     scale: float,
+    interactive: bool | None = None,
+    compact: bool = False,
+    width: int | None = None,
+    layout: str | None = None,
 ) -> Response:
     """Render a validated plan and return the artifact to the client."""
     result = await render_infographic(
         plan,
         output_format=output_format,
         scale=scale,
+        interactive=interactive,
+        compact=compact,
+        width=width,
+        layout=layout,
     )
 
     return Response(
@@ -179,7 +189,11 @@ async def render_existing_plan(
         "png",
         alias="format",
     ),
-    scale: float = Query(2.0, ge=1.0, le=3.0),
+    scale: float = Query(1.25, ge=0.5, le=3.0),
+    layout: Literal["auto", "summary", "statistics", "comparison", "process", "timeline"] = Query("auto", description="auto = use the plan type. \"summary\" renders a one-page summary poster for ANY plan; the others force that layout."),
+    compact: bool = Query(False, description="Shorter, narrower layout: tighter spacing, no hero art/KPI strip/chapter blurbs, at most 2 takeaways."),
+    width: int | None = Query(None, ge=480, le=2400, description="Canvas width in CSS px. Overrides the layout default (compact default is about 900)."),
+    interactive: bool = Query(True, description="HTML only: add animation, tooltips, spotlight, sorting and evidence panels. PNG is always static."),
 ):
     """Render an existing validated infographic plan."""
     try:
@@ -187,6 +201,10 @@ async def render_existing_plan(
             plan,
             output_format,
             scale,
+            interactive,
+            compact,
+            width,
+            layout,
         )
 
     except HTTPException:
@@ -237,17 +255,50 @@ async def generate_and_render_infographic(
         "png",
         alias="format",
     ),
-    scale: float = Query(2.0, ge=1.0, le=3.0),
+    scale: float = Query(1.25, ge=0.5, le=3.0),
+    with_illustration: bool = Query(True, description="Generate a local SD-Turbo hero illustration and embed it in the infographic."),
+    with_step_icons: bool = Query(True, description="Generate one local SD-Turbo icon for each infographic item."),
+    layout: Literal["auto", "summary", "statistics", "comparison", "process", "timeline"] = Query("auto", description="auto = use the plan type. \"summary\" renders a one-page summary poster for ANY plan; the others force that layout."),
+    compact: bool = Query(False, description="Shorter, narrower layout: tighter spacing, no hero art/KPI strip/chapter blurbs, at most 2 takeaways."),
+    width: int | None = Query(None, ge=480, le=2400, description="Canvas width in CSS px. Overrides the layout default (compact default is about 900)."),
+    interactive: bool = Query(True, description="HTML only: add animation, tooltips, spotlight, sorting and evidence panels. PNG is always static."),
 ):
-    """Upload report -> analyze -> validate -> render."""
+    """Upload report -> analyze -> validate -> optional local image -> render."""
     try:
         report_text = await _extract_report_text(file, report)
         plan = generate_infographic_plan(report_text)
+        if with_illustration or with_step_icons:
+            import asyncio
+            import logging
+            log = logging.getLogger(__name__)
+            try:
+                from app.infographic.image_generation import generate_illustration, generate_step_icons
+            except Exception as image_import_exc:
+                log.warning("Local image generation is unavailable; using built-in theme visuals: %s", image_import_exc)
+            else:
+                # Artwork enhances the semantic, always-visible HTML visuals. If model weights or
+                # optional dependencies are missing, retain the infographic rather than failing it.
+                if with_illustration:
+                    try:
+                        plan.illustration_data_url = await asyncio.to_thread(
+                            generate_illustration, plan.title, plan.subtitle, plan.summary, plan.theme
+                        )
+                    except Exception as image_exc:
+                        log.warning("Hero artwork unavailable; using local theme visual: %s", image_exc)
+                if with_step_icons:
+                    try:
+                        await asyncio.to_thread(generate_step_icons, plan, theme=plan.theme)
+                    except Exception as image_exc:
+                        log.warning("Step artwork unavailable; using local theme visuals: %s", image_exc)
 
         return await _render_response(
             plan,
             output_format,
             scale,
+            interactive,
+            compact,
+            width,
+            layout,
         )
 
     except HTTPException:
@@ -392,3 +443,4 @@ def delete_saved_infographic(
     db.delete(row)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+

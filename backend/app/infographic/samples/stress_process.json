@@ -11,7 +11,9 @@
       "description": "This description is intentionally long so we can verify wrapping, card heights and spacing stay tidy. This description is intentionally long so we can verify wrapping, card heights and spacing stay tidy. ",
       "date": null,
       "metrics": [],
-      "source_refs": []
+      "source_refs": [
+        "src_test"
+      ]
     },
     {
       "id": "item_2",
@@ -25,7 +27,9 @@
           "unit": "items/s"
         }
       ],
-      "source_refs": []
+      "source_refs": [
+        "src_test"
+      ]
     },
     {
       "id": "item_3",
@@ -33,7 +37,9 @@
       "description": "This description is intentionally long so we can verify wrapping, card heights and spacing stay tidy. This description is intentionally long so we can verify wrapping, card heights and spacing stay tidy. ",
       "date": null,
       "metrics": [],
-      "source_refs": []
+      "source_refs": [
+        "src_test"
+      ]
     },
     {
       "id": "item_4",
@@ -41,7 +47,9 @@
       "description": "",
       "date": null,
       "metrics": [],
-      "source_refs": []
+      "source_refs": [
+        "src_test"
+      ]
     },
     {
       "id": "item_5",
@@ -49,7 +57,9 @@
       "description": "This description is intentionally long so we can verify wrapping, card heights and spacing stay tidy. This description is intentionally long so we can verify wrapping, card heights and spacing stay tidy. ",
       "date": null,
       "metrics": [],
-      "source_refs": []
+      "source_refs": [
+        "src_test"
+      ]
     },
     {
       "id": "item_6",
@@ -57,7 +67,9 @@
       "description": "",
       "date": null,
       "metrics": [],
-      "source_refs": []
+      "source_refs": [
+        "src_test"
+      ]
     },
     {
       "id": "item_7",
@@ -65,7 +77,9 @@
       "description": "This description is intentionally long so we can verify wrapping, card heights and spacing stay tidy. This description is intentionally long so we can verify wrapping, card heights and spacing stay tidy. ",
       "date": null,
       "metrics": [],
-      "source_refs": []
+      "source_refs": [
+        "src_test"
+      ]
     },
     {
       "id": "item_8",
@@ -73,8 +87,17 @@
       "description": "",
       "date": null,
       "metrics": [],
-      "source_refs": []
+      "source_refs": [
+        "src_test"
+      ]
     }
   ],
-  "sources": []
+  "sources": [
+    {
+      "id": "src_test",
+      "label": "Synthetic layout stress-test fixture",
+      "page": null,
+      "excerpt": "Synthetic content used only to test text wrapping, card spacing, and layout resilience."
+    }
+  ]
 }

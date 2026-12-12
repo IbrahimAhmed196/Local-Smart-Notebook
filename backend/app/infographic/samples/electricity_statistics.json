@@ -1,0 +1,221 @@
+{
+  "schema_version": "1.0",
+  "title": "Global Electricity Mix 2025",
+  "subtitle": "Five sources compared on cost, capacity, emissions and jobs",
+  "type": "statistics",
+  "summary": "Solar and wind are now the cheapest sources, while natural gas produces roughly ten times more emissions than the next highest source.",
+  "items": [
+    {
+      "id": "item_1",
+      "title": "Solar",
+      "description": "The fastest growing source in the survey.",
+      "date": null,
+      "metrics": [
+        {
+          "name": "Share of electricity",
+          "value": 22,
+          "unit": "%"
+        },
+        {
+          "name": "Installed capacity",
+          "value": 310,
+          "unit": "GW"
+        },
+        {
+          "name": "Average cost",
+          "value": 41,
+          "unit": "USD per MWh"
+        },
+        {
+          "name": "Lifecycle emissions",
+          "value": 45,
+          "unit": "g CO2/kWh"
+        },
+        {
+          "name": "Workers employed",
+          "value": 540,
+          "unit": "thousand"
+        }
+      ],
+      "source_refs": [
+        "src_1"
+      ]
+    },
+    {
+      "id": "item_2",
+      "title": "Wind",
+      "description": "",
+      "date": null,
+      "metrics": [
+        {
+          "name": "Share of electricity",
+          "value": 18,
+          "unit": "%"
+        },
+        {
+          "name": "Installed capacity",
+          "value": 240,
+          "unit": "GW"
+        },
+        {
+          "name": "Average cost",
+          "value": 38,
+          "unit": "USD per MWh"
+        },
+        {
+          "name": "Lifecycle emissions",
+          "value": 12,
+          "unit": "g CO2/kWh"
+        },
+        {
+          "name": "Workers employed",
+          "value": 260,
+          "unit": "thousand"
+        }
+      ],
+      "source_refs": [
+        "src_2"
+      ]
+    },
+    {
+      "id": "item_3",
+      "title": "Hydropower",
+      "description": "",
+      "date": null,
+      "metrics": [
+        {
+          "name": "Share of electricity",
+          "value": 15,
+          "unit": "%"
+        },
+        {
+          "name": "Installed capacity",
+          "value": 150,
+          "unit": "GW"
+        },
+        {
+          "name": "Average cost",
+          "value": 52,
+          "unit": "USD per MWh"
+        },
+        {
+          "name": "Lifecycle emissions",
+          "value": 24,
+          "unit": "g CO2/kWh"
+        },
+        {
+          "name": "Workers employed",
+          "value": 90,
+          "unit": "thousand"
+        }
+      ],
+      "source_refs": [
+        "src_3"
+      ]
+    },
+    {
+      "id": "item_4",
+      "title": "Nuclear",
+      "description": "Plants run continuously, so output is very predictable.",
+      "date": null,
+      "metrics": [
+        {
+          "name": "Share of electricity",
+          "value": 20,
+          "unit": "%"
+        },
+        {
+          "name": "Installed capacity",
+          "value": 95,
+          "unit": "GW"
+        },
+        {
+          "name": "Average cost",
+          "value": 98,
+          "unit": "USD per MWh"
+        },
+        {
+          "name": "Lifecycle emissions",
+          "value": 12,
+          "unit": "g CO2/kWh"
+        },
+        {
+          "name": "Workers employed",
+          "value": 70,
+          "unit": "thousand"
+        }
+      ],
+      "source_refs": [
+        "src_4"
+      ]
+    },
+    {
+      "id": "item_5",
+      "title": "Natural gas",
+      "description": "",
+      "date": null,
+      "metrics": [
+        {
+          "name": "Share of electricity",
+          "value": 25,
+          "unit": "%"
+        },
+        {
+          "name": "Installed capacity",
+          "value": 280,
+          "unit": "GW"
+        },
+        {
+          "name": "Average cost",
+          "value": 77,
+          "unit": "USD per MWh"
+        },
+        {
+          "name": "Lifecycle emissions",
+          "value": 490,
+          "unit": "g CO2/kWh"
+        },
+        {
+          "name": "Workers employed",
+          "value": 130,
+          "unit": "thousand"
+        }
+      ],
+      "source_refs": [
+        "src_5"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "id": "src_1",
+      "label": "Global Electricity Mix Survey 2025 - Solar",
+      "page": 1,
+      "excerpt": "Solar supplies 22% of the region's electricity. Installed capacity is 310 GW. The average cost is 41 USD per MWh. Lifecycle emissions are 45 g CO2 per kWh. The sector employs 540 thousand workers. Solar is the fastest growing source in the survey."
+    },
+    {
+      "id": "src_2",
+      "label": "Global Electricity Mix Survey 2025 - Wind",
+      "page": 2,
+      "excerpt": "Wind supplies 18% of the region's electricity. Installed capacity is 240 GW. The average cost is 38 USD per MWh. Lifecycle emissions are 12 g CO2 per kWh. The sector employs 260 thousand workers."
+    },
+    {
+      "id": "src_3",
+      "label": "Global Electricity Mix Survey 2025 - Hydropower",
+      "page": 3,
+      "excerpt": "Hydropower supplies 15% of the region's electricity. Installed capacity is 150 GW. The average cost is 52 USD per MWh. Lifecycle emissions are 24 g CO2 per kWh. The sector employs 90 thousand workers."
+    },
+    {
+      "id": "src_4",
+      "label": "Global Electricity Mix Survey 2025 - Nuclear",
+      "page": 4,
+      "excerpt": "Nuclear supplies 20% of the region's electricity. Installed capacity is 95 GW. The average cost is 98 USD per MWh. Lifecycle emissions are 12 g CO2 per kWh. The sector employs 70 thousand workers. Nuclear plants run continuously, which makes output very predictable."
+    },
+    {
+      "id": "src_5",
+      "label": "Global Electricity Mix Survey 2025 - Natural gas",
+      "page": 5,
+      "excerpt": "Natural gas supplies 25% of the region's electricity. Installed capacity is 280 GW. The average cost is 77 USD per MWh. Lifecycle emissions are 490 g CO2 per kWh. The sector employs 130 thousand workers."
+    }
+  ]
+}

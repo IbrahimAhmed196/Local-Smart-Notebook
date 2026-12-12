@@ -1,0 +1,21 @@
+Global Electricity Mix Survey 2025
+
+This survey compares five electricity sources across a fictional region of 120 million people. Every source below is measured on the same five measures so the numbers can be compared directly.
+
+Solar
+Solar supplies 22% of the region's electricity. Installed capacity is 310 GW. The average cost is 41 USD per MWh. Lifecycle emissions are 45 g CO2 per kWh. The sector employs 540 thousand workers. Solar is the fastest growing source in the survey.
+
+Wind
+Wind supplies 18% of the region's electricity. Installed capacity is 240 GW. The average cost is 38 USD per MWh. Lifecycle emissions are 12 g CO2 per kWh. The sector employs 260 thousand workers.
+
+Hydropower
+Hydropower supplies 15% of the region's electricity. Installed capacity is 150 GW. The average cost is 52 USD per MWh. Lifecycle emissions are 24 g CO2 per kWh. The sector employs 90 thousand workers.
+
+Nuclear
+Nuclear supplies 20% of the region's electricity. Installed capacity is 95 GW. The average cost is 98 USD per MWh. Lifecycle emissions are 12 g CO2 per kWh. The sector employs 70 thousand workers. Nuclear plants run continuously, which makes output very predictable.
+
+Natural gas
+Natural gas supplies 25% of the region's electricity. Installed capacity is 280 GW. The average cost is 77 USD per MWh. Lifecycle emissions are 490 g CO2 per kWh. The sector employs 130 thousand workers.
+
+Summary
+Solar and wind are now the cheapest sources, while natural gas produces roughly ten times more emissions than the next highest source.

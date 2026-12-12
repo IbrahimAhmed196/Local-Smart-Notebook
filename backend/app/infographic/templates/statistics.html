@@ -1,32 +1,111 @@
 {% extends "base.html" %}
-{% from "_macros.html" import refs, chips %}
+{% from "_macros.html" import refs, chips, chapter, evidence, focus_bar, toolbar %}
 {% block content %}
-{% if vm.charts %}
-<section class="charts">
-  {% for chart in vm.charts %}
-  <div class="chart">
-    <h3>{{ chart.name }}{% if chart.unit %} <small>({{ chart.unit }})</small>{% endif %}</h3>
-    {% for bar in chart.bars %}
-    <div class="bar-row">
-      <div class="bar-label">{{ bar.title }}{{ refs(bar.refs_label) }}</div>
-      <div class="bar-track"><div class="bar-fill" style="width: {{ bar.pct }}%;"></div></div>
-      <div class="bar-value">{{ bar.display }}</div>
+{% if vm.kpis %}
+<section class="kpi-strip editorial-kpis" aria-label="Key numbers">
+  {% for kpi in vm.kpis %}
+  <article class="kpi-card highlight-item tone-{{ kpi.tone or 'blue' }}" data-item="{{ kpi.id }}">
+    <div class="highlight-top">
+      <div class="highlight-head">
+        <span class="highlight-index">0{{ loop.index }}</span>
+        <span class="highlight-sep">|</span>
+        <strong class="kpi-value highlight-value">{{ kpi.value }}</strong>
+      </div>
+      {% if kpi.icon %}<span class="highlight-ico" aria-hidden="true">{{ kpi.icon }}</span>
+      {% else %}<span class="kpi-symbol">{{ kpi.symbol }}</span>{% endif %}
     </div>
-    {% endfor %}
-  </div>
+    <span class="kpi-label highlight-name">{{ kpi.label }}</span>
+    <span class="kpi-context highlight-insight">{{ kpi.title }}{{ refs(kpi.refs_label) }}</span>
+  </article>
   {% endfor %}
 </section>
 {% endif %}
 
-{% if vm.tiles %}
-<section class="tiles">
-  {% for tile in vm.tiles %}
-  <article class="tile">
-    <h2>{{ tile.title }}{{ refs(tile.refs_label) }}</h2>
-    {% if tile.date_label %}<div class="date-pill">{{ tile.date_label }}</div>{% endif %}
-    {% if tile.description %}<p>{{ tile.description }}</p>{% endif %}
-    {{ chips(tile.metrics) }}
-  </article>
+{% if vm.stat_rows %}
+<div class="editorial-section-head">
+  <h2 class="chapter-title">{{ vm.story.chapters.ranking.title if vm.story.chapters.ranking else vm.title }}</h2>
+  {% if vm.story.chapters.ranking and vm.story.chapters.ranking.blurb %}
+  <p class="chapter-blurb">{{ vm.story.chapters.ranking.blurb }}</p>
+  {% endif %}
+</div>
+{{ focus_bar(vm) }}
+{{ toolbar(vm, ["sort"], vm.ui.hint_charts) }}
+
+<div class="editorial-cards">
+  {% for row in vm.stat_rows %}
+  <div class="editorial-row cols-{{ row|length }}">
+    {% for item in row %}
+    <article class="p-card stat-visual-card" data-item="{{ item.id }}">
+      <div class="p-card-head">
+        <span class="p-num-inline">{{ item.number }}</span>
+        <span class="p-head-title">{{ item.title }}{{ refs(item.refs_label) }}</span>
+      </div>
+      {% if item.icon_data_url %}
+        <div class="p-media"><img class="step-icon step-banner" src="{{ item.icon_data_url }}" alt="Illustration for {{ item.title }}" loading="eager"></div>
+      {% else %}
+        <div class="visual-badge visual-statistics-banner" aria-hidden="true"><span>{{ item.visual_symbol }}</span></div>
+      {% endif %}
+      <div class="p-body">
+        <h2>{{ item.title }}{{ refs(item.refs_label) }}</h2>
+        {% if item.date_label %}<div class="date-pill">{{ item.date_label }}</div>{% endif %}
+        {% if item.description %}<p>{{ item.description }}</p>{% endif %}
+      </div>
+      <div class="p-metrics-wrap">
+        {{ chips(item.metrics[:3]) }}
+      </div>
+      {{ evidence(item, vm) }}
+    </article>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if vm.glance_comparison %}
+<section class="glance-card" data-chart aria-label="{{ vm.glance_comparison.title }}">
+  <div class="glance-top-bar">
+    <h3 class="glance-heading">{{ vm.glance_comparison.title }}</h3>
+    {% if vm.charts and vm.charts[0].insight %}
+    <p class="chart-insight glance-insight-inline">{{ vm.charts[0].insight.text }}{% if vm.charts[0].insight.ratio_label %}<span class="spread-pill">{{ vm.charts[0].insight.ratio_label }}</span>{% endif %}</p>
+    {% endif %}
+  </div>
+  <div class="glance-table bars" style="--extra-cols: {{ vm.glance_comparison.extra_headers|length }};">
+    <div class="glance-row glance-head">
+      <span>{{ vm.glance_comparison.item_header }}</span>
+      <span>{{ vm.glance_comparison.primary_name }}</span>
+      {% for eh in vm.glance_comparison.extra_headers %}<span class="glance-num">{{ eh }}</span>{% endfor %}
+    </div>
+    {% for r in vm.glance_comparison.rows %}
+    <div class="glance-row bar-row" data-item="{{ r.id }}" data-title="{{ r.title }}" data-display="{{ r.primary_display }}" data-value="{{ r.primary_value }}" data-pct="{{ r.pct }}" data-rank="{{ r.rank }}" data-count="{{ r.count }}" data-orig="{{ r.orig }}" data-refs="{{ r.refs|join(',') }}">
+      <div class="glance-item-cell">
+        <span class="glance-ico" aria-hidden="true">{{ r.icon }}</span>
+        <span class="glance-name">{{ r.title }}{{ refs(r.refs_label) }}</span>
+      </div>
+      <div class="glance-bar-cell">
+        <div class="glance-track"><div class="bar-fill glance-fill" style="width: {{ r.pct }}%; --w: {{ r.pct }}%; background: {{ r.bar_color }};"></div></div>
+        <strong class="glance-pct bar-value">{{ r.primary_display }}</strong>
+      </div>
+      {% for ex in r.extras %}<span class="glance-num">{{ ex }}</span>{% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% elif vm.charts %}
+<section class="charts compact-charts">
+  {% for chart in vm.charts %}
+  <div class="chart" data-chart>
+    <div class="chart-heading"><span class="chart-kicker">MEASURE {{ "%02d"|format(loop.index) }}</span><h3>{{ chart.name }}{% if chart.unit %} <small>({{ chart.unit }})</small>{% endif %}</h3></div>
+    <div class="bars">
+    {% for bar in chart.bars %}
+    <div class="bar-row{% if bar.is_top %} is-top{% endif %}{% if bar.is_low %} is-low{% endif %}" data-item="{{ bar.id }}" data-title="{{ bar.title }}" data-display="{{ bar.display }}" data-value="{{ bar.value }}" data-pct="{{ bar.pct }}" data-rank="{{ bar.rank }}" data-count="{{ bar.count }}" data-orig="{{ bar.orig }}" data-refs="{{ bar.refs|join(',') }}">
+      <div class="bar-label"><span class="bar-rank">{{ "%02d"|format(bar.rank) }}</span><span>{{ bar.title }}{{ refs(bar.refs_label) }}</span></div>
+      <div class="bar-track"><div class="bar-fill" style="width: {{ bar.pct }}%; --w: {{ bar.pct }}%;"></div></div>
+      <div class="bar-value">{{ bar.display }}</div>
+    </div>
+    {% endfor %}
+    </div>
+    <p class="chart-insight">{{ chart.insight.text }}{% if chart.insight.ratio_label %}<span class="spread-pill">{{ chart.insight.ratio_label }}</span>{% endif %}</p>
+  </div>
   {% endfor %}
 </section>
 {% endif %}

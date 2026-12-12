@@ -54,22 +54,36 @@ _env = Environment(
 
 def _css() -> Markup:
     """Load trusted CSS and inline it into the generated HTML."""
-    css_path = TEMPLATES_DIR / "styles.css"
-
     try:
-        return Markup(css_path.read_text(encoding="utf-8"))
+        return Markup("\n".join(
+            (TEMPLATES_DIR / name).read_text(encoding="utf-8")
+            for name in ("styles.css", "story.css", "summary.css")
+        ))
     except OSError as exc:
         raise RenderingError(
             f"Could not read infographic CSS: {exc}"
         ) from exc
 
 
-def _render(plan: InfographicPlan) -> tuple[str, int]:
-    """Render the selected Jinja template and return its HTML and width."""
+def _js() -> Markup:
+    """Load the trusted, dependency-free interaction script (inlined; works offline)."""
     try:
-        vm = build_view_model(plan)
+        return Markup((TEMPLATES_DIR / "interactive.js").read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise RenderingError(f"Could not read infographic script: {exc}") from exc
+
+
+def _render(plan: InfographicPlan, interactive: bool = True, compact: bool = False,
+            width: int | None = None, layout: str | None = None) -> tuple[str, int]:
+    """Render the selected Jinja template and return its HTML and width.
+
+    interactive=True  -> HTML with controls, tooltips, evidence panels and animation.
+    interactive=False -> the static, fully-visible version used for PNG screenshots.
+    """
+    try:
+        vm = build_view_model(plan, interactive=interactive, compact=compact, width=width, layout=layout)
         template = _env.get_template(f"{vm['kind']}.html")
-        html = template.render(vm=vm, css=_css())
+        html = template.render(vm=vm, css=_css(), js=_js() if interactive else "")
         return html, int(vm["width"])
     except RenderingError:
         raise
@@ -79,9 +93,10 @@ def _render(plan: InfographicPlan) -> tuple[str, int]:
         ) from exc
 
 
-def render_html(plan: InfographicPlan) -> str:
-    """Return a self-contained HTML document."""
-    return _render(plan)[0]
+def render_html(plan: InfographicPlan, interactive: bool = True, compact: bool = False,
+                width: int | None = None, layout: str | None = None) -> str:
+    """Return a self-contained HTML document (interactive by default)."""
+    return _render(plan, interactive, compact, width, layout)[0]
 
 
 
@@ -92,7 +107,7 @@ def render_html(plan: InfographicPlan) -> str:
 def _render_html_to_png_sync(
     html: str,
     width: int = 1200,
-    scale: float = 2.0,
+    scale: float = 1.25,
 ) -> bytes:
     """Render HTML to PNG using synchronous Playwright in a worker thread."""
 
@@ -142,7 +157,7 @@ def _render_html_to_png_sync(
 async def render_html_to_png(
     html: str,
     width: int = 1200,
-    scale: float = 2.0,
+    scale: float = 1.25,
 ) -> bytes:
     """Run synchronous Playwright outside FastAPI's event loop."""
 
@@ -155,24 +170,32 @@ async def render_html_to_png(
 async def render_infographic(
     plan: InfographicPlan,
     output_format: str = "png",
-    scale: float = 2.0,
+    scale: float = 1.25,
+    interactive: bool | None = None,
+    compact: bool = False,
+    width: int | None = None,
+    layout: str | None = None,
 ) -> RenderedInfographic:
-    """Render an infographic as HTML or PNG."""
+    """Render an infographic as HTML or PNG.
+
+    `interactive` defaults to True for HTML and is always False for PNG (a screenshot
+    cannot be interactive, and animation start-states must never reach it).
+    """
     fmt = output_format.lower()
 
     if fmt == "html":
         return RenderedInfographic(
-            content=render_html(plan).encode("utf-8"),
+            content=render_html(plan, True if interactive is None else interactive, compact, width, layout).encode("utf-8"),
             media_type=_MEDIA_TYPES["html"],
             extension="html",
         )
 
     if fmt == "png":
-        html, width = _render(plan)
+        html, canvas_width = _render(plan, interactive=False, compact=compact, width=width, layout=layout)
 
         png_bytes = await render_html_to_png(
             html,
-            width=width,
+            width=canvas_width,
             scale=scale,
         )
 
@@ -191,7 +214,10 @@ async def render_infographic(
 async def render_to_file(
     plan: InfographicPlan,
     path: str | Path,
-    scale: float = 2.0,
+    scale: float = 1.25,
+    compact: bool = False,
+    width: int | None = None,
+    layout: str | None = None,
 ) -> Path:
     """Render an infographic and save it using the file extension."""
     path = Path(path)
@@ -201,6 +227,9 @@ async def render_to_file(
         plan,
         output_format=output_format,
         scale=scale,
+        compact=compact,
+        width=width,
+        layout=layout,
     )
 
     path.parent.mkdir(parents=True, exist_ok=True)
