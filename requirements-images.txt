@@ -1,0 +1,8 @@
+# Extra packages for image generation. Kept separate so requirements.txt is untouched.
+# Install a CUDA build of torch first if you want GPU speed (see pytorch.org), then:
+diffusers
+transformers
+accelerate
+safetensors
+pillow
+python-pptx

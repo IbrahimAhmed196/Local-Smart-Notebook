@@ -92,6 +92,8 @@ class OllamaJSONClient:
         response_schema: type[T],
         temperature: float = 0.3,
         num_ctx: int | None = None,
+        num_predict: int | None = None,
+        repeat_penalty: float | None = None,
         cancel_event: Event | None = None,
     ) -> T:
         raise_if_cancelled(cancel_event)
@@ -100,9 +102,19 @@ class OllamaJSONClient:
             "You are an AI assistant that outputs strictly valid JSON matching this Pydantic schema: "
             f"{schema}"
         )
+        # options = {"temperature": temperature}
+        # if num_ctx:
+        #     options["num_ctx"] = num_ctx
         options = {"temperature": temperature}
+
         if num_ctx:
             options["num_ctx"] = num_ctx
+
+        if num_predict is not None:
+            options["num_predict"] = num_predict
+
+        if repeat_penalty is not None:
+            options["repeat_penalty"] = repeat_penalty
 
         self.calls += 1
         user_prompt = prompt

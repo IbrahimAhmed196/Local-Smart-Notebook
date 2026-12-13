@@ -36,9 +36,18 @@ def generate_outline(
     for attempt in range(3):
         raise_if_cancelled(cancel_event)
         try:
-            outline = client.generate_json(
-                prompt + feedback, PresentationOutlineResponse,
-                temperature=settings.outline_temperature, num_ctx=settings.presentation_num_ctx,
+            # outline = client.generate_json(
+            #     prompt + feedback, PresentationOutlineResponse,
+            #     temperature=settings.outline_temperature, num_ctx=settings.presentation_num_ctx,
+            #     cancel_event=cancel_event,
+            # 
+               outline = client.generate_json(
+                prompt + feedback,
+                PresentationOutlineResponse,
+                temperature=settings.outline_temperature,
+                num_ctx=settings.presentation_num_ctx,
+                num_predict=2048,
+                repeat_penalty=1.1,
                 cancel_event=cancel_event,
             )
         except LlmError as exc:

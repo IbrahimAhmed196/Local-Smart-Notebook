@@ -22,6 +22,8 @@ class LlmClient(Protocol):
         response_schema: type[T],
         temperature: float = 0.3,
         num_ctx: int | None = None,
+        num_predict: int | None = None,
+        repeat_penalty: float | None = None,
         cancel_event: Event | None = None,
     ) -> T:
         """Return a validated object.

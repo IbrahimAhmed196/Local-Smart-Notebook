@@ -14,6 +14,9 @@ from app.presentations.schemas.layouts import SLIDE_LAYOUTS, get_layout
 from app.presentations.schemas.slide_content import ChartType
 
 Direction = Literal["auto", "ltr", "rtl"]
+# IMG: the modes the job can run today. ("library" and "upload" exist in the deck schema but have no job yet.)
+CreateImageMode = Literal["none", "generate"]
+ImagePlacement = Literal["right", "left", "top", "full", "background"]
 MAX_DOCUMENT_IDS = 50
 
 
@@ -36,6 +39,15 @@ class PresentationCreate(BaseModel):
     conversation_id: int | None = Field(
         default=None,
         description="Optional chat conversation ID to persist user and assistant presentation messages.",
+    )
+
+    # --- images (IMG-11) ---
+    image_mode: CreateImageMode = Field(
+        default="none", description="none = no pictures (default). generate = AI pictures on suitable slides."
+    )
+    max_images: int = Field(default=6, ge=1, le=12, description="Most pictures in one deck (only used with generate)")
+    image_prompt_llm: bool = Field(
+        default=True, description="true = the text model writes each picture prompt; false = simple template prompts"
     )
 
     @field_validator("min_slides", "max_slides", "num_slides")
@@ -62,6 +74,15 @@ class PresentationCreate(BaseModel):
         return value
 
 
+class SlideImageControls(BaseModel):
+    """Body of POST /presentations/{id}/slides/{n}/image/regenerate. Every field is optional."""
+
+    new_variation: bool = Field(default=True, description="true = a different picture, false = redraw the same one")
+    prompt: str | None = Field(default=None, min_length=4, max_length=400, description="Your own picture prompt")
+    enabled: bool | None = Field(default=None, description="false = remove the picture, true = make sure there is one")
+    placement: ImagePlacement | None = None
+
+
 class PresentationOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -77,6 +98,11 @@ class PresentationOut(BaseModel):
     deck: dict | None = Field(default=None, exclude=True)  # read only to build `warnings`
     context: dict | None = Field(default=None, exclude=True)  # read only to build `warnings`; never returned
 
+    @field_validator("options")
+    @classmethod
+    def _hide_internal_state(cls, value: dict) -> dict:
+        """Keys that start with "_" (the job's saved outline and progress) are for the server only."""
+        return {key: item for key, item in value.items() if not key.startswith("_")}
 
     @computed_field
     @property
@@ -102,7 +128,7 @@ class PresentationOptionsOut(BaseModel):
     directions: list[str]
     layouts: list[str]
     chart_types: list[ChartType]
-    image_modes: list[Literal["none"]]
+    image_modes: list[CreateImageMode]
     languages: list[str]
     supports_auto_slide_count: bool
     default_slides: int
@@ -119,7 +145,7 @@ class PresentationOptionsOut(BaseModel):
             directions=list(get_args(Direction)),
             layouts=list(SLIDE_LAYOUTS),
             chart_types=list(get_args(ChartType)),
-            image_modes=["none"],
+            image_modes=list(get_args(CreateImageMode)),
             languages=list(LABELS),
             supports_auto_slide_count=True,
             default_slides=settings.presentation_slide_default,
