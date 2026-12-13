@@ -77,6 +77,18 @@ class OllamaJSONClient:
             ) from exc
         return names
 
+    def unload(self) -> None:
+        """Ask Ollama to drop this model from memory now (keep_alive=0), so the GPU is free for something else, for
+        example the image model. Best effort: it never raises, the next generate_json simply loads the model again."""
+        try:
+            requests.post(
+                f"{self.base_url}/api/generate",
+                json={"model": self.model_name, "keep_alive": 0},
+                timeout=self.timeout,
+            )
+        except requests.RequestException as exc:
+            log.warning("Could not unload the model '%s' from Ollama: %s", self.model_name, exc)
+
     def check_ready(self) -> None:
         """Fail before generation if Ollama or the requested model is missing."""
         names = self.list_models()
@@ -289,3 +301,4 @@ class OllamaChatClient:
 
 class LlmChatError(RuntimeError):
     """The chat model could not answer."""
+

@@ -12,7 +12,7 @@ from app.presentations.data import SourceCatalog
 from app.presentations.outline_validation import (
     data_hint_issue, is_sources_slide, outline_key, source_hint_ids, validate_outline,
 )
-from app.presentations.prompts.outline import build_outline_prompt
+from app.presentations.prompts.outline import MAX_IMAGE_SLIDES, build_outline_prompt
 from app.presentations.schemas.layouts import DATA_LAYOUTS, DEFAULT_LAYOUT, find_layout
 from app.presentations.schemas.outline import PresentationOutlineResponse, SlideOutlineItem
 
@@ -132,6 +132,7 @@ def clean_outline(
         fixed.append(slide.model_copy(update={
             "slide_number": number, "layout_type": layout, "data_hint": hint, "source_hints": hints,
         }))
+    fixed = _repair_image_intents(fixed, options)
     warnings = [f"Outline repair: {issue}" for issue in issues]
     if not warnings and len(fixed) < len(outline.slides):
         warnings.append("Outline repair: Removed a duplicate slide after applying the requested title.")
@@ -143,6 +144,29 @@ def clean_outline(
         "slides": fixed,
         "warnings": warnings,
     })
+
+
+def _repair_image_intents(slides: list[SlideOutlineItem], options: dict) -> list[SlideOutlineItem]:
+    """IMG-03: keep an image_intent only when pictures are wanted, it asks for a generated picture with a description,
+    and the slide's layout can draw one. The first MAX_IMAGE_SLIDES survive."""
+    wanted = options.get("image_mode") == "generate"
+    kept = 0
+    repaired = []
+    for slide in slides:
+        intent = slide.image_intent
+        layout = find_layout(slide.layout_type)
+        keep = (
+            wanted
+            and intent is not None
+            and intent.mode == "generate"
+            and bool(intent.prompt)
+            and layout is not None
+            and layout.supports_image
+            and kept < MAX_IMAGE_SLIDES
+        )
+        kept += keep
+        repaired.append(slide if keep or intent is None else slide.model_copy(update={"image_intent": None}))
+    return repaired
 
 
 def _conclusion(
@@ -176,3 +200,4 @@ def _outline_slide_bounds(options: dict) -> tuple[int, int]:
     if minimum - reserved < 2:
         raise ValueError("Allow at least two content slides plus the optional Sources slide.")
     return minimum - reserved, maximum - reserved
+

@@ -14,6 +14,8 @@ from app.presentations.schemas.layouts import SLIDE_LAYOUTS, get_layout
 from app.presentations.schemas.slide_content import ChartType
 
 Direction = Literal["auto", "ltr", "rtl"]
+ImageMode = Literal["none", "generate"]  # IMG-11: "library" and "upload" come with IMG-07 / IMG-08
+IMAGE_MODES: tuple[str, ...] = get_args(ImageMode)
 MAX_DOCUMENT_IDS = 50
 
 
@@ -32,6 +34,10 @@ class PresentationCreate(BaseModel):
     theme: str = "classic"
     direction: Direction = "auto"  # auto: Arabic/Hebrew decks are mirrored
     include_sources_slide: bool = True
+    image_mode: ImageMode = Field(
+        default="none",
+        description="none = no pictures | generate = the image model draws up to 4 pictures for slides that gain from one",
+    )
     document_ids: list[int] | None = Field(default=None, min_length=1, max_length=MAX_DOCUMENT_IDS)
 
     @field_validator("min_slides", "max_slides", "num_slides")
@@ -98,7 +104,7 @@ class PresentationOptionsOut(BaseModel):
     directions: list[str]
     layouts: list[str]
     chart_types: list[ChartType]
-    image_modes: list[Literal["none"]]
+    image_modes: list[ImageMode]
     languages: list[str]
     supports_auto_slide_count: bool
     default_slides: int
@@ -115,7 +121,7 @@ class PresentationOptionsOut(BaseModel):
             directions=list(get_args(Direction)),
             layouts=list(SLIDE_LAYOUTS),
             chart_types=list(get_args(ChartType)),
-            image_modes=["none"],
+            image_modes=list(IMAGE_MODES),
             languages=list(LABELS),
             supports_auto_slide_count=True,
             default_slides=settings.presentation_slide_default,

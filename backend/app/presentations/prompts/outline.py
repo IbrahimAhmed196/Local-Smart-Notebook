@@ -6,6 +6,7 @@ from app.presentations.context.schemas import PresentationContext
 from app.presentations.data import SourceCatalog
 from app.presentations.prompts.slide_content import render_data_files
 from app.presentations.schemas.layouts import DATA_LAYOUTS, SLIDE_LAYOUTS, get_layout
+from app.core.config import settings
 
 
 LAYOUT_NOTES = {
@@ -28,6 +29,13 @@ LAYOUT_NOTES = {
     "conclusion": 'Use "conclusion" once, as the final slide. Wrap up the main takeaways.',
 }
 
+MAX_IMAGE_SLIDES = int(getattr(settings, "image_max_per_deck", 8))
+IMAGE_RULE = (
+    '- Pictures: give image_intent to at most {max_images} slides that gain from an illustration, using only these '
+    'layouts: {layouts}. For those slides set image_intent.mode to "generate" and image_intent.prompt to ONE short '
+    "sentence describing a concrete scene, object or place, in English. Leave image_intent null on all other slides."
+)
+
 OUTLINE_PROMPT = """Plan a presentation for this request.
 
 TOPIC: {topic}
@@ -45,7 +53,7 @@ RULES:
 - Draw on relevant material across the supplied documents. Fill key_points with short planned points and source_hints
   with exact fact, document, or page IDs shown in the overview. Leave source_hints empty when no document supports the slide.
   Use the main language of the sources, or the language of the request if there are no text sources.
-{data_rule}
+{data_rule}{image_rule}
 LAYOUT GUIDANCE:
 {layout_notes}
 
@@ -85,6 +93,10 @@ def build_outline_prompt(
     data_catalog: Sequence[SourceCatalog],
 ) -> str:
     layouts = [layout for layout in SLIDE_LAYOUTS if data_catalog or layout not in DATA_LAYOUTS]
+    image_layouts = [layout for layout in layouts if get_layout(layout).supports_image]
+    image_rule = ""
+    if options.get("image_mode") == "generate" and image_layouts:  # IMG-03: pictures are asked for only when wanted
+        image_rule = "\n" + IMAGE_RULE.format(max_images=MAX_IMAGE_SLIDES, layouts=", ".join(image_layouts))
     return OUTLINE_PROMPT.format(
         topic=options["topic"],
         count=count,
@@ -94,6 +106,7 @@ def build_outline_prompt(
         deck_title_chars=get_layout("title").max_title_chars,
         slide_title_chars=get_layout("bullet_points").max_title_chars,
         data_rule=DATA_RULE if data_catalog else "- There are no usable spreadsheets. Leave data_hint null.",
+        image_rule=image_rule,
         layout_notes="\n".join(f"- {LAYOUT_NOTES[layout]}" for layout in layouts if layout in LAYOUT_NOTES),
         overview=render_context_overview(context),
         data_files=render_data_files(data_catalog),

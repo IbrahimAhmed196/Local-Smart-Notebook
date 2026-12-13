@@ -7,8 +7,9 @@ when this module is imported.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING, Protocol
 
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
         PresentationContext,
     )
     from app.presentations.data import DataSource, SourceCatalog
-    from app.presentations.schemas.slide_content import PresentationContent, SourceChunk
+    from app.presentations.schemas.slide_content import PresentationContent, SlideContent, SourceChunk
     from app.presentations.schemas.outline import (
         PresentationOutlineResponse,
         SlideOutlineItem,
@@ -87,6 +88,9 @@ class SlideWriter(Protocol):
         client: LlmClient | None = None,
         on_progress: Callable[[int, int], None] | None = None,
         cancel_event: Event | None = None,
+        # JOB-03: slides finished by an earlier run, and a hook called after every slide written now
+        previous: Sequence[SlideContent] = (),
+        on_slide: Callable[[SlideContent, list[SlideContent]], None] | None = None,
     ) -> PresentationContent: ...
 
 
@@ -137,6 +141,31 @@ class DeckGenerator(Protocol):
         outline: PresentationOutlineResponse,
         *,
         progress: ProgressCallback,
+        cancel_event: Event | None = None,
+        # JOB-03: slides finished by an earlier run, and a hook called after every slide written now
+        previous: Sequence[SlideContent] = (),
+        on_slide: Callable[[SlideContent, list[SlideContent]], None] | None = None,
+    ) -> PresentationContent: ...
+
+    def write_slide(
+        self,
+        options: dict,
+        sources: GenerationSources,
+        outline: PresentationOutlineResponse,
+        slide_number: int,
+        *,
+        previous: SlideContent | None = None,
+        cancel_event: Event | None = None,
+    ) -> SlideContent: ...
+
+    def draw_images(
+        self,
+        deck: PresentationContent,
+        *,
+        folder: Path,
+        slide_numbers: Collection[int] | None = None,
+        progress: Callable[[int, int], None] | None = None,
+        on_image: Callable[[PresentationContent], None] | None = None,
         cancel_event: Event | None = None,
     ) -> PresentationContent: ...
 
