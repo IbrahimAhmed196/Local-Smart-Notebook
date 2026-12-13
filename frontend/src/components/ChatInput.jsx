@@ -65,6 +65,7 @@ export default function ChatInput({
   const [presOptions, setPresOptions] = useState(null)
   const [presTheme, setPresTheme] = useState('modern')
   const [presSlideCount, setPresSlideCount] = useState('auto')
+  const [presImageMode, setPresImageMode] = useState('generate')
   const [targetSheetId, setTargetSheetId] = useState(null)
   const [selectedSheet, setSelectedSheet] = useState('')
   const [schemaInfo, setSchemaInfo] = useState(null)
@@ -257,6 +258,7 @@ export default function ChatInput({
           ? {
               theme: presTheme || 'classic',
               numSlides: presSlideCount === 'auto' ? 'auto' : Number(presSlideCount),
+              imageMode: presImageMode || 'generate',
             }
           : null,
     })
@@ -498,6 +500,20 @@ export default function ChatInput({
                         {t.charAt(0).toUpperCase() + t.slice(1)}
                       </option>
                     ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[#94A3B8]">Images:</span>
+                  <select
+                    value={presImageMode}
+                    onChange={(e) => setPresImageMode(e.target.value)}
+                    disabled={blocked}
+                    aria-label="Presentation images"
+                    className="rounded-lg border border-[#263449] bg-[#090D14] px-2 py-1 text-xs text-[#E2E8F0] outline-none transition duration-150 focus:border-[#3B82F6]"
+                  >
+                    <option value="generate">AI Images</option>
+                    <option value="none">No Images</option>
                   </select>
                 </div>
               </>

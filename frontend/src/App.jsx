@@ -806,6 +806,7 @@ export default function App() {
           topic: topicText.slice(0, 300),
           numSlides: presentationOptions?.numSlides ?? 'auto',
           theme: presentationOptions?.theme || 'modern',
+          imageMode: presentationOptions?.imageMode || 'generate',
           documentIds: targetDoc ? [targetDoc.id] : chatDocIds,
           conversationId: conv.id,
         })

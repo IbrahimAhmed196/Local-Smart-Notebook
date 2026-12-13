@@ -1,0 +1,93 @@
+{
+  "schema_name": "DoclingDocument",
+  "version": "1.13.0",
+  "name": "42b245c0735647c48597558ab30e4c83",
+  "origin": {
+    "mimetype": "text/markdown",
+    "binary_hash": 14517879288948303371,
+    "filename": "42b245c0735647c48597558ab30e4c83.md"
+  },
+  "furniture": {
+    "self_ref": "#/furniture",
+    "children": [],
+    "content_layer": "furniture",
+    "name": "_root_",
+    "label": "unspecified"
+  },
+  "body": {
+    "self_ref": "#/body",
+    "children": [
+      {
+        "$ref": "#/texts/0"
+      },
+      {
+        "$ref": "#/texts/1"
+      },
+      {
+        "$ref": "#/texts/2"
+      },
+      {
+        "$ref": "#/texts/3"
+      }
+    ],
+    "content_layer": "body",
+    "name": "_root_",
+    "label": "unspecified"
+  },
+  "groups": [],
+  "texts": [
+    {
+      "self_ref": "#/texts/0",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "CITY TRANSPORT REPORT (2025) Survey of 1,000 residents in a fictional city",
+      "text": "CITY TRANSPORT REPORT (2025) Survey of 1,000 residents in a fictional city"
+    },
+    {
+      "self_ref": "#/texts/1",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Transport Mode Bus: 320 people (32%) Metro: 280 people (28%) Car: 220 people (22%) Bicycle: 100 people (10%) Walking: 80 people (8%)",
+      "text": "Transport Mode Bus: 320 people (32%) Metro: 280 people (28%) Car: 220 people (22%) Bicycle: 100 people (10%) Walking: 80 people (8%)"
+    },
+    {
+      "self_ref": "#/texts/2",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Average One-Way Commute Bus: 38 minutes Metro: 29 minutes Car: 34 minutes Bicycle: 24 minutes Walking: 18 minutes",
+      "text": "Average One-Way Commute Bus: 38 minutes Metro: 29 minutes Car: 34 minutes Bicycle: 24 minutes Walking: 18 minutes"
+    },
+    {
+      "self_ref": "#/texts/3",
+      "parent": {
+        "$ref": "#/body"
+      },
+      "children": [],
+      "content_layer": "body",
+      "label": "text",
+      "prov": [],
+      "orig": "Monthly Cost Per Person Bus: $30 Metro: $42 Car: $160 Bicycle: $12 Walking: $0",
+      "text": "Monthly Cost Per Person Bus: $30 Metro: $42 Car: $160 Bicycle: $12 Walking: $0"
+    }
+  ],
+  "pictures": [],
+  "tables": [],
+  "key_value_items": [],
+  "form_items": [],
+  "pages": {}
+}

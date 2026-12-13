@@ -333,6 +333,9 @@ export const createPresentation = (
     style = undefined,
     direction = undefined,
     includeSourcesSlide = undefined,
+    imageMode = undefined,
+    maxImages = undefined,
+    imagePromptLlm = undefined,
     documentIds = null,
     conversationId = null,
   }
@@ -345,6 +348,9 @@ export const createPresentation = (
   if (style) json.style = style
   if (direction) json.direction = direction
   if (includeSourcesSlide !== undefined) json.include_sources_slide = Boolean(includeSourcesSlide)
+  if (imageMode) json.image_mode = imageMode
+  if (maxImages !== undefined) json.max_images = Number(maxImages)
+  if (imagePromptLlm !== undefined) json.image_prompt_llm = Boolean(imagePromptLlm)
   if (Array.isArray(documentIds) && documentIds.length > 0) {
     json.document_ids = documentIds.map(Number)
   }
@@ -356,6 +362,12 @@ export const createPresentation = (
     json,
   })
 }
+
+export const regenerateSlideImage = (presentationId, slideNumber, controls = {}) =>
+  request(`/presentations/${presentationId}/slides/${slideNumber}/image/regenerate`, {
+    method: 'POST',
+    json: controls,
+  })
 
 export const getPresentation = (presentationId) =>
   request(`/presentations/${presentationId}`)

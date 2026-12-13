@@ -101,12 +101,25 @@ function describeStage(stageRaw, status) {
         done === 0
           ? `Writing ${total} grounded slides…`
           : `Writing slide ${done} of ${total}…`,
-      pct: Math.round(50 + (done / total) * 38),
+      pct: Math.round(50 + (done / total) * 28),
+      step: 3,
+    }
+  }
+  if (stage.includes('image prompt')) {
+    return { label: 'Writing AI slide illustration prompts…', pct: 80, step: 3 }
+  }
+  const imageMatch = /^images\s+(\d+)\/(\d+)/.exec(stage)
+  if (imageMatch) {
+    const done = Number(imageMatch[1])
+    const total = Math.max(1, Number(imageMatch[2]))
+    return {
+      label: `Generating AI slide image ${done} of ${total}…`,
+      pct: Math.round(82 + (done / total) * 10),
       step: 3,
     }
   }
   if (stage.includes('render')) {
-    return { label: 'Rendering PowerPoint (.pptx) slides…', pct: 93, step: 4 }
+    return { label: 'Rendering PowerPoint (.pptx) slides…', pct: 95, step: 4 }
   }
   if (stage === 'done') {
     return { label: 'Presentation ready', pct: 100, step: 4 }
@@ -444,11 +457,24 @@ function SlideTableVisual({ table }) {
   )
 }
 
-function SlideCanvas({ slide, deckTitle, audience, totalSlides, themeStyle, directionOption }) {
+function resolveSlideImageUrl(presentation, slide) {
+  const img = slide?.image
+  if (!img || img.mode === 'none' || !img.asset_id) return null
+  const nbId = presentation?.notebook_id
+  const presId = presentation?.id
+  if (nbId == null || presId == null) return null
+  const rev = presentation?.updated_at ? `?v=${encodeURIComponent(presentation.updated_at)}` : ''
+  return `${api.getBaseUrl()}/artifacts/notebook_${nbId}/presentations/presentation_${presId}_images/${encodeURIComponent(img.asset_id)}${rev}`
+}
+
+function SlideCanvas({ slide, presentation, deckTitle, audience, totalSlides, themeStyle, directionOption }) {
   if (!slide) return null
 
   const layout = (slide.layout_type || 'bullet_points').toLowerCase()
   const isHeroTitle = layout === 'title'
+  const slideImageUrl = resolveSlideImageUrl(presentation, slide)
+  const placement = (slide.image?.placement || (isHeroTitle ? 'right' : 'right')).toLowerCase()
+  const isBgImage = Boolean(slideImageUrl && (placement === 'background' || placement === 'full'))
   const hasStats = Array.isArray(slide.stats) && slide.stats.length > 0
   const hasTwoCols =
     layout === 'two_columns' ||
@@ -465,12 +491,23 @@ function SlideCanvas({ slide, deckTitle, audience, totalSlides, themeStyle, dire
   return (
     <div
       dir={rtl ? 'rtl' : 'ltr'}
-      className={`relative min-h-[270px] sm:min-h-[300px] rounded-xl border border-[#263449] p-5 sm:p-6 flex flex-col justify-between shadow-inner shadow-black/35 ${
+      className={`relative overflow-hidden min-h-[270px] sm:min-h-[300px] rounded-xl border border-[#263449] p-5 sm:p-6 flex flex-col justify-between shadow-inner shadow-black/35 ${
         isHeroTitle ? themeStyle.heroBg : themeStyle.canvasBg
       }`}
     >
+      {isBgImage && (
+        <>
+          <img
+            src={slideImageUrl}
+            alt={slide.image?.alt_text || slide.title || ''}
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-28"
+          />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#070B13]/95 via-[#0B1220]/75 to-[#0B1220]/60" />
+        </>
+      )}
+
       {/* Top Slide Meta Strip */}
-      <div className="flex items-center justify-between gap-2 text-[11px] text-[#94A3B8]">
+      <div className="relative z-10 flex items-center justify-between gap-2 text-[11px] text-[#94A3B8]">
         <span
           className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10.5px] font-medium ${themeStyle.accentBorder} ${themeStyle.accentSoftBg} ${themeStyle.accentText}`}
         >
@@ -483,28 +520,53 @@ function SlideCanvas({ slide, deckTitle, audience, totalSlides, themeStyle, dire
 
       {/* Main Slide Content */}
       {isHeroTitle ? (
-        <div className="my-auto py-6 text-center space-y-3">
-          <h3 className="text-xl sm:text-2xl font-bold tracking-tight text-white leading-snug">
-            {slide.title || deckTitle}
-          </h3>
-          {slide.subtitle && (
-            <p className="mx-auto max-w-2xl text-sm sm:text-[15px] text-[#CBD5E1] leading-relaxed">
-              {slide.subtitle}
-            </p>
-          )}
-          {slide.bullets?.length > 0 && (
-            <div className="mx-auto max-w-xl pt-2 text-left">
-              <SlideBulletList items={slide.bullets} themeStyle={themeStyle} />
+        <div
+          className={`relative z-10 my-auto py-5 ${
+            slideImageUrl && !isBgImage
+              ? 'grid grid-cols-1 md:grid-cols-12 items-center gap-5 text-start'
+              : 'text-center space-y-3'
+          }`}
+        >
+          <div className={slideImageUrl && !isBgImage ? 'md:col-span-7 space-y-3' : 'space-y-3'}>
+            <h3 className="text-xl sm:text-2xl font-bold tracking-tight text-white leading-snug">
+              {slide.title || deckTitle}
+            </h3>
+            {slide.subtitle && (
+              <p
+                className={`${
+                  slideImageUrl && !isBgImage ? '' : 'mx-auto max-w-2xl'
+                } text-sm sm:text-[15px] text-[#CBD5E1] leading-relaxed`}
+              >
+                {slide.subtitle}
+              </p>
+            )}
+            {slide.bullets?.length > 0 && (
+              <div className={`${slideImageUrl && !isBgImage ? '' : 'mx-auto max-w-xl'} pt-2 text-start`}>
+                <SlideBulletList items={slide.bullets} themeStyle={themeStyle} />
+              </div>
+            )}
+            {audience && (
+              <p className="pt-2 text-xs text-[#94A3B8]">
+                Prepared for <span className="font-medium text-[#CBD5E1]">{audience}</span>
+              </p>
+            )}
+          </div>
+
+          {slideImageUrl && !isBgImage && (
+            <div className="md:col-span-5">
+              <div className="overflow-hidden rounded-xl border border-[#263449] bg-[#080D16]/80 shadow-lg shadow-black/40">
+                <img
+                  src={slideImageUrl}
+                  alt={slide.image?.alt_text || slide.title || 'Slide illustration'}
+                  className="h-44 sm:h-52 w-full object-cover"
+                  loading="lazy"
+                />
+              </div>
             </div>
-          )}
-          {audience && (
-            <p className="pt-2 text-xs text-[#94A3B8]">
-              Prepared for <span className="font-medium text-[#CBD5E1]">{audience}</span>
-            </p>
           )}
         </div>
       ) : (
-        <div className="my-auto py-3.5 space-y-4">
+        <div className="relative z-10 my-auto py-3.5 space-y-4">
           <div>
             <h3 className="text-base sm:text-[18px] font-semibold tracking-tight text-white leading-snug">
               {slide.title}
@@ -513,6 +575,17 @@ function SlideCanvas({ slide, deckTitle, audience, totalSlides, themeStyle, dire
               <p className="mt-1 text-xs sm:text-[13px] text-[#94A3B8]">{slide.subtitle}</p>
             )}
           </div>
+
+          {slideImageUrl && !isBgImage && placement === 'top' && (
+            <div className="overflow-hidden rounded-xl border border-[#263449] bg-[#080D16]/80">
+              <img
+                src={slideImageUrl}
+                alt={slide.image?.alt_text || slide.title || 'Slide illustration'}
+                className="h-40 w-full object-cover"
+                loading="lazy"
+              />
+            </div>
+          )}
 
           {/* Stat Highlight KPI Cards */}
           {hasStats && (
@@ -569,43 +642,83 @@ function SlideCanvas({ slide, deckTitle, audience, totalSlides, themeStyle, dire
                 <SlideBulletList items={slide.right_bullets} themeStyle={themeStyle} />
               </div>
             </div>
-          ) : hasConclusionSteps ? (
+          ) : (
             <div
-              className={`grid gap-3.5 ${
-                slide.next_steps?.length > 0 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
-              }`}
+              className={
+                slideImageUrl && !isBgImage && placement !== 'top'
+                  ? 'grid grid-cols-1 md:grid-cols-12 items-center gap-4'
+                  : ''
+              }
             >
-              {slide.bullets?.length > 0 && (
-                <div className="rounded-xl border border-[#263449]/85 bg-[#090F1A]/65 p-3.5 space-y-2">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8]">
-                    Key Takeaways
-                  </h4>
-                  <SlideBulletList items={slide.bullets} themeStyle={themeStyle} />
+              {slideImageUrl && !isBgImage && placement === 'left' && (
+                <div className="md:col-span-5">
+                  <div className="overflow-hidden rounded-xl border border-[#263449] bg-[#080D16]/80 shadow-md shadow-black/30">
+                    <img
+                      src={slideImageUrl}
+                      alt={slide.image?.alt_text || slide.title || 'Slide illustration'}
+                      className="h-44 sm:h-48 w-full object-cover"
+                      loading="lazy"
+                    />
+                  </div>
                 </div>
               )}
-              {slide.next_steps?.length > 0 && (
-                <div className={`rounded-xl border p-3.5 space-y-2 bg-[#090F1A]/80 ${themeStyle.accentBorder}`}>
-                  <h4 className={`text-xs font-semibold uppercase tracking-wider ${themeStyle.accentText}`}>
-                    Next Steps
-                  </h4>
-                  <SlideBulletList items={slide.next_steps} themeStyle={themeStyle} />
+
+              <div className={slideImageUrl && !isBgImage && placement !== 'top' ? 'md:col-span-7' : ''}>
+                {hasConclusionSteps ? (
+                  <div
+                    className={`grid gap-3.5 ${
+                      slide.next_steps?.length > 0 && !(slideImageUrl && !isBgImage)
+                        ? 'grid-cols-1 md:grid-cols-2'
+                        : 'grid-cols-1'
+                    }`}
+                  >
+                    {slide.bullets?.length > 0 && (
+                      <div className="rounded-xl border border-[#263449]/85 bg-[#090F1A]/65 p-3.5 space-y-2">
+                        <h4 className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8]">
+                          Key Takeaways
+                        </h4>
+                        <SlideBulletList items={slide.bullets} themeStyle={themeStyle} />
+                      </div>
+                    )}
+                    {slide.next_steps?.length > 0 && (
+                      <div className={`rounded-xl border p-3.5 space-y-2 bg-[#090F1A]/80 ${themeStyle.accentBorder}`}>
+                        <h4 className={`text-xs font-semibold uppercase tracking-wider ${themeStyle.accentText}`}>
+                          Next Steps
+                        </h4>
+                        <SlideBulletList items={slide.next_steps} themeStyle={themeStyle} />
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  slide.bullets?.length > 0 && (
+                    <SlideBulletList
+                      items={slide.bullets}
+                      themeStyle={themeStyle}
+                      compact={Boolean(slide.chart || slide.table || hasStats)}
+                    />
+                  )
+                )}
+              </div>
+
+              {slideImageUrl && !isBgImage && placement !== 'left' && placement !== 'top' && (
+                <div className="md:col-span-5">
+                  <div className="overflow-hidden rounded-xl border border-[#263449] bg-[#080D16]/80 shadow-md shadow-black/30">
+                    <img
+                      src={slideImageUrl}
+                      alt={slide.image?.alt_text || slide.title || 'Slide illustration'}
+                      className="h-44 sm:h-48 w-full object-cover"
+                      loading="lazy"
+                    />
+                  </div>
                 </div>
               )}
             </div>
-          ) : (
-            slide.bullets?.length > 0 && (
-              <SlideBulletList
-                items={slide.bullets}
-                themeStyle={themeStyle}
-                compact={Boolean(slide.chart || slide.table || hasStats)}
-              />
-            )
           )}
         </div>
       )}
 
       {/* Subtle Slide Footer */}
-      <div className="pt-2 border-t border-[#263449]/45 flex items-center justify-between gap-2 text-[10.5px] text-[#94A3B8]/80">
+      <div className="relative z-10 pt-2 border-t border-[#263449]/45 flex items-center justify-between gap-2 text-[10.5px] text-[#94A3B8]/80">
         <span className="truncate">{deckTitle}</span>
         {slide.citations?.length > 0 && (
           <span className="shrink-0">
@@ -941,6 +1054,7 @@ export default function PresentationCard({
         <>
           <SlideCanvas
             slide={currentSlide}
+            presentation={presentation}
             deckTitle={deckTitle}
             audience={deck.target_audience}
             totalSlides={slides.length}
@@ -1054,6 +1168,7 @@ export default function PresentationCard({
           {slides.map((s, idx) => {
             const layout = (s.layout_type || 'bullet_points').toLowerCase()
             const previewBullets = (s.bullets || []).slice(0, 3)
+            const thumbUrl = resolveSlideImageUrl(presentation, s)
             return (
               <button
                 key={s.slide_number || idx}
@@ -1076,6 +1191,16 @@ export default function PresentationCard({
                     {LAYOUT_LABELS[layout] || layout.replace(/_/g, ' ')}
                   </span>
                 </div>
+                {thumbUrl && (
+                  <div className="mt-2 overflow-hidden rounded-lg border border-[#263449]/80 bg-[#080D16]">
+                    <img
+                      src={thumbUrl}
+                      alt={s.image?.alt_text || s.title || ''}
+                      className="h-24 w-full object-cover"
+                      loading="lazy"
+                    />
+                  </div>
+                )}
                 <p className="mt-1.5 truncate text-[13px] font-semibold text-white group-hover:text-[#93C5FD]">
                   {s.title}
                 </p>

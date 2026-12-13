@@ -12,9 +12,11 @@ from typing import Protocol
 
 from PIL import Image, ImageDraw
 
+from app.core.config import settings
+
 MODEL_ID = os.getenv("IMAGE_MODEL_ID", "stabilityai/sd-turbo")
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:7b-instruct")
+OLLAMA_HOST = os.getenv("OLLAMA_HOST", settings.ollama_base_url)
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", settings.presentation_model)
 # "sequential" = lowest memory (what test.py uses); "none" = keep the model on the GPU
 IMAGE_OFFLOAD = os.getenv("IMAGE_OFFLOAD", "sequential")
 
