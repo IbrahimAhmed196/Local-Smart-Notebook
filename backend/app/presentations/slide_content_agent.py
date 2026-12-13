@@ -64,19 +64,29 @@ def generate_presentation_content(
     client=None,
     on_progress: Optional[Callable[[int, int], None]] = None,
     cancel_event: Event | None = None,
+    previous: Sequence[SlideContent] = (),
+    on_slide: Optional[Callable[[SlideContent, List[SlideContent]], None]] = None,
 ) -> PresentationContent:
-    """Write every slide in outline order."""
+    """Write every slide in outline order.
+
+    JOB-03 checkpoints: `previous` are slides finished by an earlier run (matched by slide_number); they are kept and
+    not written again. `on_slide(slide, deck_slides)` is called after every slide that is written now, with all the
+    slides the deck has at that moment (the finished ones, this one, and the kept ones still to come), so the caller
+    can store them before the next slide starts."""
     raise_if_cancelled(cancel_event)
     client = client if client is not None else OllamaJSONClient(model_name=settings.presentation_model)
     items = sorted(outline.slides, key=lambda s: s.slide_number)
     slides: List[SlideContent] = []
+    kept = {slide.slide_number: slide for slide in previous}
     clear_sheet_cache()
     try:
         for done, item in enumerate(items, start=1):
             raise_if_cancelled(cancel_event)
-            chunks = chunks_for_slide(item) if chunks_for_slide else []
-            slides.append(
-                generate_slide_content(
+            if item.slide_number in kept:
+                slides.append(kept[item.slide_number])
+            else:
+                chunks = chunks_for_slide(item) if chunks_for_slide else []
+                slide = generate_slide_content(
                     item,
                     presentation_title=outline.presentation_title,
                     audience=outline.target_audience,
@@ -87,7 +97,10 @@ def generate_presentation_content(
                     client=client,
                     cancel_event=cancel_event,
                 )
-            )
+                slides.append(slide)
+                if on_slide:
+                    later = [kept[i.slide_number] for i in items[done:] if i.slide_number in kept]
+                    on_slide(slide, [*slides, *later])
             if on_progress:
                 on_progress(done, len(items))
     finally:
@@ -101,6 +114,43 @@ def generate_presentation_content(
 
 
 def generate_slide_content(
+    item: SlideOutlineItem,
+    *,
+    presentation_title: str,
+    audience: str,
+    style: Optional[str] = None,
+    user_request: str = "",
+    chunks: Sequence[SourceChunk] = (),
+    data_files: Sequence[DataSource] = (),
+    client=None,
+    cancel_event: Event | None = None,
+) -> SlideContent:
+    """Write one slide. A slide that came out empty (a stat_highlight whose figures are not in the sources, a model
+    answer without bullets) is written once more as a plain bullet_points slide before it is left as a placeholder."""
+    arguments = dict(
+        presentation_title=presentation_title, audience=audience, style=style, user_request=user_request,
+        chunks=chunks, data_files=data_files, client=client, cancel_event=cancel_event,
+    )
+    slide = _generate_slide_once(item, **arguments)
+    if not _is_empty(slide):
+        return slide
+    raise_if_cancelled(cancel_event)
+    layout = item.layout_type if item.layout_type == "conclusion" else DEFAULT_LAYOUT
+    retry = _generate_slide_once(item.model_copy(update={"layout_type": layout, "data_hint": None}), **arguments)
+    if _is_empty(retry):
+        return slide  # the first answer already explains what went wrong
+    note = f"The first attempt ({item.layout_type}) produced no usable content, so the slide was written again as {layout}."
+    return retry.model_copy(update={"warnings": [*retry.warnings, _tag(item, note)]})
+
+
+def _is_empty(slide: SlideContent) -> bool:
+    """A placeholder, or a text slide without a single bullet."""
+    return slide.is_placeholder or (
+        slide.layout_type in ("bullet_points", "two_columns", "comparison", "conclusion") and not slide.bullets
+    )
+
+
+def _generate_slide_once(
     item: SlideOutlineItem,
     *,
     presentation_title: str,

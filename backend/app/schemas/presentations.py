@@ -14,9 +14,8 @@ from app.presentations.schemas.layouts import SLIDE_LAYOUTS, get_layout
 from app.presentations.schemas.slide_content import ChartType
 
 Direction = Literal["auto", "ltr", "rtl"]
-# IMG: the modes the job can run today. ("library" and "upload" exist in the deck schema but have no job yet.)
-CreateImageMode = Literal["none", "generate"]
-ImagePlacement = Literal["right", "left", "top", "full", "background"]
+ImageMode = Literal["none", "generate"]  # IMG-11: "library" and "upload" come with IMG-07 / IMG-08
+IMAGE_MODES: tuple[str, ...] = get_args(ImageMode)
 MAX_DOCUMENT_IDS = 50
 
 
@@ -35,19 +34,14 @@ class PresentationCreate(BaseModel):
     theme: str = "classic"
     direction: Direction = "auto"  # auto: Arabic/Hebrew decks are mirrored
     include_sources_slide: bool = True
+    image_mode: ImageMode = Field(
+        default="none",
+        description="none = no pictures | generate = the image model draws up to 4 pictures for slides that gain from one",
+    )
     document_ids: list[int] | None = Field(default=None, min_length=1, max_length=MAX_DOCUMENT_IDS)
     conversation_id: int | None = Field(
         default=None,
         description="Optional chat conversation ID to persist user and assistant presentation messages.",
-    )
-
-    # --- images (IMG-11) ---
-    image_mode: CreateImageMode = Field(
-        default="none", description="none = no pictures (default). generate = AI pictures on suitable slides."
-    )
-    max_images: int = Field(default=6, ge=1, le=12, description="Most pictures in one deck (only used with generate)")
-    image_prompt_llm: bool = Field(
-        default=True, description="true = the text model writes each picture prompt; false = simple template prompts"
     )
 
     @field_validator("min_slides", "max_slides", "num_slides")
@@ -72,15 +66,6 @@ class PresentationCreate(BaseModel):
         if value not in THEMES:
             raise ValueError(f"theme must be one of: {', '.join(THEMES)}")
         return value
-
-
-class SlideImageControls(BaseModel):
-    """Body of POST /presentations/{id}/slides/{n}/image/regenerate. Every field is optional."""
-
-    new_variation: bool = Field(default=True, description="true = a different picture, false = redraw the same one")
-    prompt: str | None = Field(default=None, min_length=4, max_length=400, description="Your own picture prompt")
-    enabled: bool | None = Field(default=None, description="false = remove the picture, true = make sure there is one")
-    placement: ImagePlacement | None = None
 
 
 class PresentationOut(BaseModel):
@@ -128,7 +113,7 @@ class PresentationOptionsOut(BaseModel):
     directions: list[str]
     layouts: list[str]
     chart_types: list[ChartType]
-    image_modes: list[CreateImageMode]
+    image_modes: list[ImageMode]
     languages: list[str]
     supports_auto_slide_count: bool
     default_slides: int
@@ -145,7 +130,7 @@ class PresentationOptionsOut(BaseModel):
             directions=list(get_args(Direction)),
             layouts=list(SLIDE_LAYOUTS),
             chart_types=list(get_args(ChartType)),
-            image_modes=list(get_args(CreateImageMode)),
+            image_modes=list(IMAGE_MODES),
             languages=list(LABELS),
             supports_auto_slide_count=True,
             default_slides=settings.presentation_slide_default,

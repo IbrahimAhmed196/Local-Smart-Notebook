@@ -177,7 +177,7 @@ def provenance_line(spec: ImageSpec, lang: str) -> str:
     labels = LABELS[lang]
     credit = f" ({spec.attribution})" if spec.attribution else ""
     if spec.origin == "generated":
-        return labels["ai_image"] + credit
+        return ""  # the deck owner chose not to print an "AI-generated" line under generated pictures
     if spec.origin == "document_figure":
         return f"{labels['figure_from']} {spec.attribution}" if spec.attribution else labels["figure_from_doc"]
     if spec.origin == "user_upload":
@@ -304,3 +304,4 @@ def side_geometry(image: LoadedImage, left: float, width: float) -> tuple[float,
     if image.placement == "left":
         return left, left + SIDE_W + SIDE_GAP, text_w
     return left + text_w + SIDE_GAP, left, text_w
+
